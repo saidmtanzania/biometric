@@ -17,18 +17,34 @@ const smartCardFlags = new Set([
 	"w-medical-history",
 ]);
 const enrollmentDataFields = Array.from({ length: 10 }, (_, index) => `data-${index + 1}`);
+const userConfigurationFlags = new Set([
+	"user-active",
+	"vip",
+	"validity-enable",
+	"by-pass-finger",
+	"by-pass-palm",
+	"dob-enable",
+]);
+const userConfigurationFields = new Set(["name", "user-pin", "card1", "card2"]);
 
 const responses = Object.freeze({
 	loginSuccess: "poll-interval=10 poll-duration=5 poll-count=3 status=1 format=0",
 	loginFailure: "status=0 format=0",
 	pollIdle: "cmd-avlbl=0 cnfg-avlbl=0 status=1",
 	pollCommandAvailable: "cmd-avlbl=1 cnfg-avlbl=0 status=1",
+	pollConfigurationAvailable: "cmd-avlbl=0 cnfg-avlbl=1 status=1",
+	pollCommandAndConfigurationAvailable: "cmd-avlbl=1 cnfg-avlbl=1 status=1",
 	pollFailure: "cmd-avlbl=0 cnfg-avlbl=0 status=0",
 	commandIdle: "status=0",
 	updateCommandIdle: "cmd-avlbl=0 status=1",
 	updateCommandAvailable: "cmd-avlbl=1 status=1",
 	commandFailure: "status=0",
 	configIdle: "cnfg-avlbl=0 status=1",
+	updateConfigurationIdle: "cnfg-avlbl=0 status=1",
+	updateConfigurationAvailable: "cnfg-avlbl=1 status=1",
+	configurationFailure: "cnfg-avlbl=0 status=0",
+	eventSuccess: "status=1",
+	eventFailure: "status=0",
 	success: "status=1",
 });
 
@@ -87,6 +103,28 @@ function commandToResponse(command) {
 	return serializeText(fields);
 }
 
+function configurationToResponse(configuration) {
+	if (!configuration) {
+		return responses.success;
+	}
+
+	const fields = { "config-id": configuration.configId };
+
+	for (const field of ["ref-user-id", "user-index", "user-id", "name", "user-active", "vip", "validity-enable", "validity-date-dd", "validity-date-mm", "validity-date-yyyy", "user-pin", "by-pass-finger", "by-pass-palm", "card1", "card2", "dob-enable", "dob-dd", "dob-mm", "dob-yyyy", "user-group"]) {
+		if (configuration.params[field] !== undefined) {
+			fields[field] = configuration.params[field];
+		}
+	}
+
+	for (const [key, value] of Object.entries(configuration.params)) {
+		if (fields[key] === undefined) {
+			fields[key] = value;
+		}
+	}
+
+	return serializeText(fields);
+}
+
 function normalizeEnrollmentParams(params = {}) {
 	const normalized = { ...params };
 	const aliases = {
@@ -111,6 +149,92 @@ function normalizeEnrollmentParams(params = {}) {
 	}
 
 	return normalized;
+}
+
+function normalizeUserConfiguration(params = {}) {
+	const normalized = { ...params };
+	const aliases = {
+		configId: "config-id",
+		refUserId: "ref-user-id",
+		userIndex: "user-index",
+		userId: "user-id",
+		userActive: "user-active",
+		validityEnable: "validity-enable",
+		validityDateDd: "validity-date-dd",
+		validityDateMm: "validity-date-mm",
+		validityDateYyyy: "validity-date-yyyy",
+		userPin: "user-pin",
+		byPassFinger: "by-pass-finger",
+		byPassPalm: "by-pass-palm",
+		dobEnable: "dob-enable",
+		dobDd: "dob-dd",
+		dobMm: "dob-mm",
+		dobYyyy: "dob-yyyy",
+		userGroup: "user-group",
+	};
+
+	for (const [alias, field] of Object.entries(aliases)) {
+		if (normalized[field] === undefined && normalized[alias] !== undefined) {
+			normalized[field] = normalized[alias];
+		}
+
+		delete normalized[alias];
+	}
+
+	normalized["config-id"] = normalized["config-id"] || "10";
+
+	return normalized;
+}
+
+function validateUserConfiguration(params = {}) {
+	const normalized = normalizeUserConfiguration(params);
+	const errors = [];
+
+	if (normalized["config-id"] !== "10") {
+		errors.push("config-id must be 10 for user registration.");
+	}
+
+	if (!/^\d{8}$/.test(String(normalized["ref-user-id"] || ""))) {
+		errors.push("ref-user-id is required and must contain exactly 8 digits.");
+	}
+
+	if (!/^\d+$/.test(String(normalized["user-index"] || ""))) {
+		errors.push("user-index is required and must contain digits.");
+	}
+
+	if (!/^[A-Za-z0-9]{1,15}$/.test(String(normalized["user-id"] || ""))) {
+		errors.push("user-id is required and must be alphanumeric with a maximum of 15 characters.");
+	}
+
+	for (const field of userConfigurationFlags) {
+		if (normalized[field] !== undefined && !enrollmentFlagValues.has(String(normalized[field]))) {
+			errors.push(`${field} must be 0 or 1.`);
+		}
+	}
+
+	for (const field of userConfigurationFields) {
+		if (normalized[field] !== undefined && typeof normalized[field] !== "string") {
+			errors.push(`${field} must be a text value.`);
+		}
+	}
+
+	for (const field of ["name", "user-pin"]) {
+		if (normalized[field] !== undefined && String(normalized[field]).length > 15) {
+			errors.push(`${field} must be no more than 15 characters.`);
+		}
+	}
+
+	for (const [field, maximum] of [["validity-date-dd", 31], ["validity-date-mm", 12], ["validity-date-yyyy", 2037], ["dob-dd", 31], ["dob-mm", 12], ["dob-yyyy", 2037], ["user-group", 999]]) {
+		if (normalized[field] !== undefined && (!/^\d+$/.test(String(normalized[field])) || Number(normalized[field]) < 0 || Number(normalized[field]) > maximum)) {
+			errors.push(`${field} is outside its documented range.`);
+		}
+	}
+
+	if (normalized["user-pin"] !== undefined && !/^\d{1,6}$/.test(String(normalized["user-pin"]))) {
+		errors.push("user-pin must contain 1 to 6 digits.");
+	}
+
+	return { valid: errors.length === 0, errors, params: normalized };
 }
 
 function validateCommandParams(cmdId, params = {}) {
@@ -210,13 +334,16 @@ function sendText(res, statusCode, payload) {
 module.exports = {
 	responses,
 	commandToResponse,
+	configurationToResponse,
 	getDeviceIdentity,
 	isValidDeviceIdentity,
 	isValidLoginRequest,
 	normalizeEnrollmentParams,
+	normalizeUserConfiguration,
 	responseForPath,
 	sendText,
 	serializeText,
 	validateCommandParams,
 	validateUpdateResult,
+	validateUserConfiguration,
 };
