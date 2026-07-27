@@ -11,7 +11,38 @@ const requiredEventFields = [
 	"time-ss",
 ];
 
+const eventDefinitions = Object.freeze({
+	"101": { description: "User Allowed", category: "user-allowed" },
+	"105": { description: "User Allowed - Door Not Open", category: "user-allowed" },
+	"151": { description: "User Denied - User Invalid", category: "user-denied" },
+	"154": { description: "User Denied - Time Out", category: "user-denied" },
+	"157": { description: "User Denied - Disabled User", category: "user-denied" },
+	"158": { description: "User Denied - Blocked User", category: "user-denied" },
+	"162": { description: "User Denied - Door Lock", category: "user-denied" },
+	"164": { description: "User Denied - Validity Date Expired", category: "user-denied" },
+	"172": { description: "User Denied - FP Sensor Busy", category: "user-denied" },
+	"201": { description: "Door Status Changed", category: "door" },
+	"204": { description: "Aux Input Status Changed", category: "auxiliary" },
+	"205": { description: "Aux Output Status Changed", category: "auxiliary" },
+	"206": { description: "Door Sense Input Status", category: "door" },
+	"207": { description: "Door Controller Communication Status", category: "controller" },
+	"208": { description: "Door Open/Close", category: "door" },
+	"209": { description: "Lock Open/Close Changed", category: "door" },
+	"405": { description: "Enrollment", category: "enrollment" },
+	"406": { description: "Master Alarm Sense Input Status", category: "auxiliary" },
+	"407": { description: "Master Aux Output Status", category: "auxiliary" },
+	"409": { description: "Credentials Deleted", category: "credential" },
+	"451": { description: "Configuration Change", category: "configuration" },
+	"452": { description: "Roll Over of Events", category: "system" },
+	"453": { description: "Master Controller Power On", category: "system" },
+	"454": { description: "Configuration Defaulted", category: "configuration" },
+	"455": { description: "Soft Override", category: "system" },
+	"456": { description: "Backup and Update", category: "system" },
+	"457": { description: "Default System", category: "system" },
+});
+
 const specialFunctionNames = Object.freeze({
+	"0": "none",
 	"1": "official-work-in",
 	"2": "official-work-out",
 	"3": "short-leave-in",
@@ -28,6 +59,17 @@ const specialFunctionNames = Object.freeze({
 	"99": "degrade-mode",
 });
 
+const credentialBitNames = Object.freeze({
+	1: "pin",
+	2: "card",
+	4: "finger",
+	8: "palm",
+	16: "group",
+	32: "api",
+	64: "face",
+	128: "ble",
+});
+
 function getDeviceKey({ deviceType, serialNo }) {
 	return `${deviceType}:${serialNo}`;
 }
@@ -38,6 +80,22 @@ function getEventValue(params, field) {
 
 function isIntegerInRange(value, minimum, maximum) {
 	return /^\d+$/.test(String(value)) && Number(value) >= minimum && Number(value) <= maximum;
+}
+
+function getEventDefinition(eventId) {
+	return eventDefinitions[String(eventId)] || { description: "Unknown event", category: "unknown" };
+}
+
+function decodeCredentialBits(value) {
+	if (!isIntegerInRange(value, 0, 65535)) {
+		return [];
+	}
+
+	const bitmask = Number(value);
+
+	return Object.entries(credentialBitNames)
+		.filter(([value]) => (bitmask & Number(value)) === Number(value))
+		.map(([, name]) => name);
 }
 
 function classifyAttendance(eventId, params) {
@@ -76,12 +134,13 @@ function validateEvent(params) {
 		["time-hh", 0, 23],
 		["time-mm", 0, 59],
 		["time-ss", 0, 59],
+		["field-3", 0, 65535],
 	];
 
 	for (const [field, minimum, maximum] of ranges) {
 		const value = getEventValue(params, field);
 
-		if (value !== undefined && !isIntegerInRange(value, minimum, maximum)) {
+		if (value !== undefined && value !== "" && !isIntegerInRange(value, minimum, maximum)) {
 			errors.push(`${field} must be an integer between ${minimum} and ${maximum}.`);
 		}
 	}
@@ -91,10 +150,15 @@ function validateEvent(params) {
 
 function recordEvent(deviceIdentity, params) {
 	const key = getDeviceKey(deviceIdentity);
+	const eventId = getEventValue(params, "evt_id");
+	const eventDefinition = getEventDefinition(eventId);
+	const specialFunctionCode = getEventValue(params, "field-2");
 	const event = {
 		...deviceIdentity,
 		seqNo: getEventValue(params, "seq-no"),
-		eventId: getEventValue(params, "evt_id"),
+		eventId,
+		eventDescription: eventDefinition.description,
+		eventCategory: eventDefinition.category,
 		date: {
 			day: getEventValue(params, "date-dd"),
 			month: getEventValue(params, "date-mm"),
@@ -111,10 +175,11 @@ function recordEvent(deviceIdentity, params) {
 				.filter(([, value]) => value !== undefined),
 		),
 		userId: getEventValue(params, "field-1"),
-		specialFunctionCode: getEventValue(params, "field-2"),
-		specialFunction: specialFunctionNames[getEventValue(params, "field-2")] || "none",
+		specialFunctionCode,
+		specialFunction: specialFunctionNames[specialFunctionCode] || "unknown",
+		credentialFlags: decodeCredentialBits(getEventValue(params, "field-3")),
 		entryExit: getEventValue(params, "field-4"),
-		attendanceType: classifyAttendance(getEventValue(params, "evt_id"), params),
+		attendanceType: classifyAttendance(eventId, params),
 		receivedAt: new Date().toISOString(),
 	};
 
@@ -137,6 +202,9 @@ function getAttendanceEvents(deviceIdentity) {
 
 module.exports = {
 	classifyAttendance,
+	decodeCredentialBits,
+	eventDefinitions,
+	getEventDefinition,
 	getAttendanceEvents,
 	getEvents,
 	recordEvent,

@@ -27,7 +27,7 @@ const {
 	queueConfiguration,
 	takeNextConfiguration,
 } = require("../services/configurationQueueService");
-const { getAttendanceEvents, recordEvent, validateEvent } = require("../services/eventService");
+const { getAttendanceEvents, getEvents, recordEvent, validateEvent } = require("../services/eventService");
 
 const router = express.Router();
 const loginRoutes = ["/matrix/login", "/login"];
@@ -302,6 +302,23 @@ router.get("/admin/users/:deviceType/:serialNo", (req, res) => {
 	}
 
 	return res.json(getConfigurationState(deviceIdentity));
+});
+
+router.get("/admin/events/:deviceType/:serialNo", (req, res) => {
+	if (!isLocalhost(req)) {
+		return res.status(403).json({ error: "Event tracking is only available from localhost." });
+	}
+
+	const deviceIdentity = { deviceType: req.params.deviceType, serialNo: req.params.serialNo };
+
+	if (!isValidDeviceIdentity(deviceIdentity)) {
+		return res.status(400).json({ error: "Invalid deviceType or serialNo." });
+	}
+
+	return res.json({
+		...deviceIdentity,
+		events: getEvents(deviceIdentity),
+	});
 });
 
 router.get("/admin/attendance/:deviceType/:serialNo", (req, res) => {
