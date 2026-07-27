@@ -4,6 +4,8 @@ const {
 	getDeviceIdentity,
 	isValidDeviceIdentity,
 	isValidLoginRequest,
+	validateCommandParams,
+	validateUpdateResult,
 	responseForPath,
 	responses,
 	sendText,
@@ -47,7 +49,7 @@ function getCommandParams(req) {
 	const reservedFields = new Set(["deviceType", "device-type", "serialNo", "serial-no", "cmdId", "cmd-id", "params"]);
 	const params = {};
 
-	for (const [key, value] of Object.entries(req.body)) {
+	for (const [key, value] of Object.entries({ ...req.query, ...req.body })) {
 		if (!reservedFields.has(key)) {
 			params[key] = value;
 		}
@@ -85,10 +87,13 @@ router.post("/admin/commands", (req, res) => {
 		});
 	}
 
-	const queued = queueCommand(deviceIdentity, {
-		cmdId,
-		params: getCommandParams(req),
-	});
+	const validation = validateCommandParams(cmdId, getCommandParams(req));
+
+	if (!validation.valid) {
+		return res.status(400).json({ error: "Command parameters failed validation.", cmdId, errors: validation.errors });
+	}
+
+	const queued = queueCommand(deviceIdentity, { cmdId, params: validation.params });
 
 	return res.status(201).json({
 		...deviceIdentity,
@@ -137,6 +142,12 @@ router.all(updateCommandRoutes, (req, res) => {
 		status,
 		params: { ...req.query, ...req.body },
 	};
+	const validation = validateUpdateResult(cmdId, result);
+
+	if (!validation.valid) {
+		console.warn(`[updatecmd-validation] ${deviceIdentity.deviceType}:${deviceIdentity.serialNo}`, validation.errors);
+	}
+
 	const completedCommand = completeCommand(deviceIdentity, result);
 
 	if (!completedCommand) {
