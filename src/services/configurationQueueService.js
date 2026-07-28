@@ -1,6 +1,8 @@
 const configurationQueues = new Map();
 const inFlightConfigurations = new Map();
 const completedConfigurations = [];
+const { isDatabaseConfigured } = require("../db");
+const configurationRepository = require("../repositories/configurationRepository");
 
 function getDeviceKey({ deviceType, serialNo }) {
 	return `${deviceType}:${serialNo}`;
@@ -16,7 +18,14 @@ function getQueue(deviceIdentity) {
 	return configurationQueues.get(deviceKey);
 }
 
-function queueConfiguration(deviceIdentity, params) {
+async function queueConfiguration(deviceIdentity, params) {
+	if (isDatabaseConfigured()) {
+		return configurationRepository.queueConfiguration(deviceIdentity, {
+			configId: params["config-id"] || "10",
+			params: Object.fromEntries(Object.entries(params).filter(([key]) => key !== "config-id")),
+		});
+	}
+
 	const deviceKey = getDeviceKey(deviceIdentity);
 	const queue = getQueue(deviceIdentity);
 	const configuration = {
@@ -43,11 +52,19 @@ function queueConfiguration(deviceIdentity, params) {
 	return { configuration, deduped: false, queueDepth: queue.length };
 }
 
-function hasQueuedConfiguration(deviceIdentity) {
+async function hasQueuedConfiguration(deviceIdentity) {
+	if (isDatabaseConfigured()) {
+		return configurationRepository.hasQueuedConfiguration(deviceIdentity);
+	}
+
 	return getQueue(deviceIdentity).length > 0;
 }
 
-function takeNextConfiguration(deviceIdentity) {
+async function takeNextConfiguration(deviceIdentity) {
+	if (isDatabaseConfigured()) {
+		return configurationRepository.claimNextConfiguration(deviceIdentity);
+	}
+
 	const deviceKey = getDeviceKey(deviceIdentity);
 	const configuration = getQueue(deviceIdentity).shift();
 
@@ -58,7 +75,11 @@ function takeNextConfiguration(deviceIdentity) {
 	return inFlightConfigurations.get(deviceKey);
 }
 
-function completeConfiguration(deviceIdentity, result) {
+async function completeConfiguration(deviceIdentity, result) {
+	if (isDatabaseConfigured()) {
+		return configurationRepository.completeConfiguration(deviceIdentity, result.configId, result);
+	}
+
 	const deviceKey = getDeviceKey(deviceIdentity);
 	const configuration = inFlightConfigurations.get(deviceKey);
 
@@ -73,7 +94,11 @@ function completeConfiguration(deviceIdentity, result) {
 	return completed;
 }
 
-function getState(deviceIdentity) {
+async function getState(deviceIdentity) {
+	if (isDatabaseConfigured()) {
+		return configurationRepository.getState(deviceIdentity);
+	}
+
 	const deviceKey = getDeviceKey(deviceIdentity);
 
 	return {

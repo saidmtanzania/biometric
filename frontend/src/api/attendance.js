@@ -1,5 +1,22 @@
-const inCodes = new Set(["1", "5", "11"]);
-const outCodes = new Set(["2", "6", "12"]);
+const specialFunctionActions = Object.freeze({
+  "1": "official-work-in",
+  "2": "official-work-out",
+  "3": "short-leave-in",
+  "4": "short-leave-out",
+  "5": "regular-in",
+  "6": "regular-out",
+  "7": "break-end",
+  "8": "break-start",
+  "9": "overtime-in",
+  "10": "overtime-out",
+  "11": "late-in-allowed",
+  "12": "early-out-allowed",
+  "98": "smart-identification",
+  "99": "degrade-mode",
+});
+
+const inActions = new Set(["official-work-in", "short-leave-in", "regular-in", "overtime-in", "late-in-allowed"]);
+const outActions = new Set(["official-work-out", "short-leave-out", "regular-out", "overtime-out", "early-out-allowed"]);
 
 function pad(value) {
   return String(value ?? "").padStart(2, "0");
@@ -25,11 +42,22 @@ export function formatDeviceTimestamp(event, options = {}) {
 
 export function getAttendanceAction(event) {
   const code = String(event.specialFunctionCode ?? "");
+  const specialAction = specialFunctionActions[code];
 
-  if (inCodes.has(code)) return "in";
-  if (outCodes.has(code)) return "out";
-  if (code === "7") return "break-end";
-  if (code === "8") return "break-start";
+  if (specialAction) return specialAction;
+
+  if (String(event.entryExit) === "0") return "in";
+  if (String(event.entryExit) === "1") return "out";
+
+  return "unknown";
+}
+
+export function getAttendanceDirection(event) {
+  const action = getAttendanceAction(event);
+
+  if (inActions.has(action)) return "in";
+  if (outActions.has(action)) return "out";
+  if (action === "break-start" || action === "break-end") return action;
 
   if (String(event.entryExit) === "0") return "in";
   if (String(event.entryExit) === "1") return "out";
@@ -83,13 +111,14 @@ export function deriveAttendance(events = []) {
     const userId = event.userId || event.fields?.["field-1"] || "Unknown";
     const date = formatDeviceTimestamp(event, { dateOnly: true });
     const action = getAttendanceAction(event);
+    const direction = getAttendanceDirection(event);
     const recordKey = `${userId}:${date}`;
     const record = records.get(recordKey) || createRecord(userId, date);
     const timestamp = timestampValue(event);
 
-    record.events.push({ ...event, action, timestamp });
+    record.events.push({ ...event, action, direction, timestamp });
 
-    if (action === "in") {
+    if (direction === "in") {
       record.entries.push({ event, timestamp });
       if (!record.clockIn) {
         record.clockIn = timestamp;
@@ -99,7 +128,7 @@ export function deriveAttendance(events = []) {
       record.status = "inside";
     }
 
-    if (action === "out") {
+    if (direction === "out") {
       record.exits.push({ event, timestamp });
       if (!record.clockIn) {
         record.issue = "Exit without entry";
@@ -110,13 +139,13 @@ export function deriveAttendance(events = []) {
       }
     }
 
-    if (action === "break-start") {
+    if (direction === "break-start") {
       const openBreak = record.breaks.find((currentBreak) => !currentBreak.end);
       if (!openBreak) record.breaks.push({ start: timestamp, end: null });
       record.status = "on-break";
     }
 
-    if (action === "break-end") {
+    if (direction === "break-end") {
       const openBreak = [...record.breaks].reverse().find((currentBreak) => !currentBreak.end);
       if (openBreak) openBreak.end = timestamp;
       else record.issue = "Break end without break start";
@@ -142,8 +171,20 @@ export function actionLabel(action) {
   return {
     in: "Office in",
     out: "Office out",
+    "official-work-in": "Official work IN",
+    "official-work-out": "Official work OUT",
+    "short-leave-in": "Short leave IN",
+    "short-leave-out": "Short leave OUT",
+    "regular-in": "Regular IN",
+    "regular-out": "Regular OUT",
     "break-start": "Break start",
     "break-end": "Break end",
+    "overtime-in": "Overtime IN",
+    "overtime-out": "Overtime OUT",
+    "late-in-allowed": "Late IN allowed",
+    "early-out-allowed": "Early OUT allowed",
+    "smart-identification": "Smart identification",
+    "degrade-mode": "Degrade mode",
     unknown: "Unclassified",
   }[action] || action;
 }

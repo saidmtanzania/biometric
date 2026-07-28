@@ -1,0 +1,178 @@
+const crypto = require("crypto");
+const { query } = require("../db");
+const { ensureDeviceRecord } = require("./deviceRepository");
+
+function pad(value) {
+	return String(value ?? "").padStart(2, "0");
+}
+
+function getDeviceDate(event) {
+	return `${event.date.year}-${pad(event.date.month)}-${pad(event.date.day)}`;
+}
+
+function getDeviceTime(event) {
+	return `${pad(event.time.hour)}:${pad(event.time.minute)}:${pad(event.time.second)}`;
+}
+
+function getDedupeKey(deviceIdentity, event) {
+	const source = JSON.stringify({
+		deviceIdentity,
+		seqNo: event.seqNo,
+		eventId: event.eventId,
+		date: event.date,
+		time: event.time,
+		fields: event.fields,
+	});
+
+	return crypto.createHash("sha256").update(source).digest("hex");
+}
+
+function pad(value) {
+	return String(value).padStart(2, "0");
+}
+
+function formatDatabaseDate(value) {
+	if (value instanceof Date) {
+		return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+	}
+
+	return String(value);
+}
+
+function formatDatabaseTime(value) {
+	if (value instanceof Date) {
+		return `${pad(value.getHours())}:${pad(value.getMinutes())}:${pad(value.getSeconds())}`;
+	}
+
+	return String(value).split(".")[0];
+}
+
+const storedSpecialFunctionNames = Object.freeze({
+	"1": "official-work-in",
+	"2": "official-work-out",
+	"3": "short-leave-in",
+	"4": "short-leave-out",
+	"5": "regular-in",
+	"6": "regular-out",
+	"7": "break-end",
+	"8": "break-start",
+	"9": "overtime-in",
+	"10": "overtime-out",
+	"11": "late-in-allowed",
+	"12": "early-out-allowed",
+	"98": "smart-identification",
+	"99": "degrade-mode",
+});
+
+function getStoredAttendanceType(row) {
+	const specialFunctionCode = row.special_function_code == null ? "" : String(row.special_function_code);
+
+	if (specialFunctionCode !== "0" && storedSpecialFunctionNames[specialFunctionCode]) {
+		return storedSpecialFunctionNames[specialFunctionCode];
+	}
+
+	if (String(row.entry_exit) === "0") return "office-in";
+	if (String(row.entry_exit) === "1") return "office-out";
+
+	return row.attendance_type || undefined;
+}
+
+function mapEvent(row) {
+	const deviceDate = formatDatabaseDate(row.device_date);
+	const deviceTime = formatDatabaseTime(row.device_time);
+	const [year, month, day] = deviceDate.split("-");
+	const [hour, minute, second] = deviceTime.split(":");
+
+	return {
+		deviceType: row.device_type,
+		serialNo: row.serial_no,
+		seqNo: String(row.sequence_no),
+		eventId: String(row.event_id),
+		eventDescription: row.event_description,
+		eventCategory: row.event_category,
+		date: { day, month, year },
+		time: { hour, minute, second },
+		fields: row.fields || {},
+		userId: row.user_id || undefined,
+		specialFunctionCode: row.special_function_code || undefined,
+		specialFunction: row.special_function || "unknown",
+		credentialFlags: row.credential_flags || [],
+		entryExit: row.entry_exit || undefined,
+		attendanceType: getStoredAttendanceType(row),
+		receivedAt: new Date(row.received_at).toISOString(),
+	};
+}
+
+async function insertEvent(deviceIdentity, event, rawPayload) {
+	const device = await ensureDeviceRecord(deviceIdentity);
+	const deviceDate = getDeviceDate(event);
+	const deviceTime = getDeviceTime(event);
+	const dedupeKey = getDedupeKey(deviceIdentity, event);
+	const result = await query(
+		`INSERT INTO access_events (
+			device_id, sequence_no, event_id, event_description, event_category,
+			device_date, device_time, device_timestamp, user_id,
+			special_function_code, special_function, credential_flags, entry_exit,
+			attendance_type, fields, raw_payload, dedupe_key
+		) VALUES (
+			$1, $2, $3, $4, $5, $6::date, $7::time, $6::date + $7::time, $8,
+			$9, $10, $11::jsonb, $12, $13, $14::jsonb, $15::jsonb, $16
+		)
+		ON CONFLICT (dedupe_key) DO UPDATE SET received_at = NOW()
+		RETURNING access_events.*`,
+		[
+			device.id,
+			Number(event.seqNo),
+			Number(event.eventId),
+			event.eventDescription,
+			event.eventCategory,
+			deviceDate,
+			deviceTime,
+			event.userId || null,
+			event.specialFunctionCode || null,
+			event.specialFunction || null,
+			JSON.stringify(event.credentialFlags || []),
+			event.entryExit || null,
+			event.attendanceType || null,
+			JSON.stringify(event.fields || {}),
+			JSON.stringify(rawPayload || {}),
+			dedupeKey,
+		],
+	);
+
+	const stored = await query(
+		`SELECT access_events.*, devices.device_type, devices.serial_no
+		 FROM access_events
+		 JOIN devices ON devices.id = access_events.device_id
+		 WHERE access_events.id = $1`,
+		[result.rows[0].id],
+	);
+
+	return mapEvent(stored.rows[0]);
+}
+
+async function getEvents(deviceIdentity, attendanceOnly = false) {
+	const result = await query(
+		`SELECT access_events.*, devices.device_type, devices.serial_no
+		 FROM access_events
+		 JOIN devices ON devices.id = access_events.device_id
+		 WHERE devices.device_type = $1
+		   AND devices.serial_no = $2
+		   AND ($3::boolean = FALSE OR access_events.attendance_type IS NOT NULL)
+		 ORDER BY access_events.device_timestamp DESC, access_events.id DESC
+		 LIMIT 5000`,
+		[deviceIdentity.deviceType, deviceIdentity.serialNo, attendanceOnly],
+	);
+
+	return result.rows.map(mapEvent);
+}
+
+module.exports = {
+	formatDatabaseDate,
+	formatDatabaseTime,
+	getStoredAttendanceType,
+	getDedupeKey,
+	getEvents,
+	insertEvent,
+	mapEvent,
+};

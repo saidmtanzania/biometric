@@ -31,6 +31,18 @@ export function getDeviceEvents(device) {
   return request(`/admin/events/${encodeURIComponent(device.deviceType)}/${encodeURIComponent(device.serialNo)}`);
 }
 
+export function getDevices() {
+  return request("/admin/devices");
+}
+
+export function getSystemStatus() {
+  return request("/admin/status");
+}
+
+export function getDeviceCapabilities(device) {
+  return request(`/admin/devices/${encodeURIComponent(device.deviceType)}/${encodeURIComponent(device.serialNo)}/capabilities`);
+}
+
 export function getAttendanceEvents(device) {
   return request(`/admin/attendance/${encodeURIComponent(device.deviceType)}/${encodeURIComponent(device.serialNo)}`);
 }

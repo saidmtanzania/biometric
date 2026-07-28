@@ -1,4 +1,6 @@
 const eventsByDevice = new Map();
+const { isDatabaseConfigured } = require("../db");
+const eventRepository = require("../repositories/eventRepository");
 
 const requiredEventFields = [
 	"seq-no",
@@ -106,10 +108,10 @@ function classifyAttendance(eventId, params) {
 	const specialFunctionCode = getEventValue(params, "field-2");
 	const entryExit = getEventValue(params, "field-4");
 
-	if (specialFunctionCode === "8") return "mid-break-out";
-	if (specialFunctionCode === "7") return "mid-break-in";
-	if (["1", "5"].includes(specialFunctionCode)) return "office-in";
-	if (["2", "6"].includes(specialFunctionCode)) return "office-out";
+	if (specialFunctionCode && specialFunctionCode !== "0" && specialFunctionNames[specialFunctionCode]) {
+		return specialFunctionNames[specialFunctionCode];
+	}
+
 	if (entryExit === "0") return "office-in";
 	if (entryExit === "1") return "office-out";
 
@@ -200,6 +202,30 @@ function getAttendanceEvents(deviceIdentity) {
 	return getEvents(deviceIdentity).filter((event) => event.attendanceType);
 }
 
+async function persistEvent(deviceIdentity, event, rawPayload) {
+	if (!isDatabaseConfigured()) {
+		return event;
+	}
+
+	return eventRepository.insertEvent(deviceIdentity, event, rawPayload);
+}
+
+async function getStoredEvents(deviceIdentity) {
+	if (!isDatabaseConfigured()) {
+		return getEvents(deviceIdentity);
+	}
+
+	return eventRepository.getEvents(deviceIdentity);
+}
+
+async function getStoredAttendanceEvents(deviceIdentity) {
+	if (!isDatabaseConfigured()) {
+		return getAttendanceEvents(deviceIdentity);
+	}
+
+	return eventRepository.getEvents(deviceIdentity, true);
+}
+
 module.exports = {
 	classifyAttendance,
 	decodeCredentialBits,
@@ -207,6 +233,9 @@ module.exports = {
 	getEventDefinition,
 	getAttendanceEvents,
 	getEvents,
+	getStoredAttendanceEvents,
+	getStoredEvents,
+	persistEvent,
 	recordEvent,
 	validateEvent,
 };

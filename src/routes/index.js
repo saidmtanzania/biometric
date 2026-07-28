@@ -1,4 +1,5 @@
 const express = require("express");
+const { getDatabaseStatus } = require("../db");
 const {
 	commandToResponse,
 	configurationToResponse,
@@ -27,7 +28,9 @@ const {
 	queueConfiguration,
 	takeNextConfiguration,
 } = require("../services/configurationQueueService");
-const { getAttendanceEvents, getEvents, recordEvent, validateEvent } = require("../services/eventService");
+const { getAttendanceEvents, getEvents, getStoredAttendanceEvents, getStoredEvents, persistEvent, recordEvent, validateEvent } = require("../services/eventService");
+const { listConnectors, resolveConnector } = require("../connectors");
+const { getDevices, registerDevice } = require("../services/deviceRegistryService");
 
 const router = express.Router();
 const loginRoutes = ["/matrix/login", "/login"];
@@ -87,15 +90,27 @@ function getUserConfigurationParams(req) {
 	return Object.fromEntries(Object.entries({ ...req.query, ...req.body }).filter(([key]) => !reservedFields.has(key)));
 }
 
-router.all(loginRoutes, (req, res) => {
+async function rememberDeviceRequest(deviceIdentity, requestType) {
+	const connector = resolveConnector(deviceIdentity);
+
+	return registerDevice(deviceIdentity, {
+		connectorId: connector?.id || "unknown",
+		vendor: connector?.vendor || "unknown",
+		protocol: connector?.protocol || "unknown",
+		requestType,
+	});
+}
+
+router.all(loginRoutes, async (req, res) => {
 	if (!isValidLoginRequest(req)) {
 		return sendText(res, 400, responses.loginFailure);
 	}
 
+	await rememberDeviceRequest(getDeviceIdentity(req), "login");
 	return sendText(res, 200, responses.loginSuccess);
 });
 
-router.post("/admin/commands", (req, res) => {
+router.post("/admin/commands", async (req, res) => {
 	if (!isLocalhost(req)) {
 		return res.status(403).json({ error: "Admin command queue is only available from localhost." });
 	}
@@ -115,7 +130,7 @@ router.post("/admin/commands", (req, res) => {
 		return res.status(400).json({ error: "Command parameters failed validation.", cmdId, errors: validation.errors });
 	}
 
-	const queued = queueCommand(deviceIdentity, { cmdId, params: validation.params });
+	const queued = await queueCommand(deviceIdentity, { cmdId, params: validation.params });
 
 	return res.status(201).json({
 		...deviceIdentity,
@@ -123,7 +138,7 @@ router.post("/admin/commands", (req, res) => {
 	});
 });
 
-router.post(["/admin/users", "/admin/configurations"], (req, res) => {
+router.post(["/admin/users", "/admin/configurations"], async (req, res) => {
 	if (!isLocalhost(req)) {
 		return res.status(403).json({ error: "User configuration is only available from localhost." });
 	}
@@ -142,18 +157,43 @@ router.post(["/admin/users", "/admin/configurations"], (req, res) => {
 
 	return res.status(201).json({
 		...deviceIdentity,
-		...queueConfiguration(deviceIdentity, validation.params),
+		...(await queueConfiguration(deviceIdentity, validation.params)),
 	});
 });
 
-router.all(pollRoutes, (req, res) => {
+router.get("/admin/connectors", (req, res) => {
+	if (!isLocalhost(req)) {
+		return res.status(403).json({ error: "Connector discovery is only available from localhost." });
+	}
+
+	return res.json({ connectors: listConnectors() });
+});
+
+router.get("/admin/status", async (req, res) => {
+	if (!isLocalhost(req)) {
+		return res.status(403).json({ error: "Platform status is only available from localhost." });
+	}
+
+	return res.json({ database: await getDatabaseStatus() });
+});
+
+router.get("/admin/devices", async (req, res) => {
+	if (!isLocalhost(req)) {
+		return res.status(403).json({ error: "Device discovery is only available from localhost." });
+	}
+
+	return res.json({ devices: await getDevices() });
+});
+
+router.all(pollRoutes, async (req, res) => {
 	if (!isValidLoginRequest(req)) {
 		return sendText(res, 400, responses.pollFailure);
 	}
 
 	const deviceIdentity = getDeviceIdentity(req);
-	const commandAvailable = hasQueuedCommand(deviceIdentity);
-	const configurationAvailable = hasQueuedConfiguration(deviceIdentity);
+	await rememberDeviceRequest(deviceIdentity, "poll");
+	const commandAvailable = await hasQueuedCommand(deviceIdentity);
+	const configurationAvailable = await hasQueuedConfiguration(deviceIdentity);
 	let payload = responses.pollIdle;
 
 	if (commandAvailable && configurationAvailable) payload = responses.pollCommandAndConfigurationAvailable;
@@ -163,23 +203,25 @@ router.all(pollRoutes, (req, res) => {
 	return sendText(res, 200, payload);
 });
 
-router.all(getCommandRoutes, (req, res) => {
+router.all(getCommandRoutes, async (req, res) => {
 	if (!isValidLoginRequest(req)) {
 		return sendText(res, 400, responses.commandFailure);
 	}
 
 	const deviceIdentity = getDeviceIdentity(req);
-	const command = takeNextCommand(deviceIdentity);
+	await rememberDeviceRequest(deviceIdentity, "get-command");
+	const command = await takeNextCommand(deviceIdentity);
 
 	return sendText(res, command ? 200 : 404, commandToResponse(command));
 });
 
-router.all(updateCommandRoutes, (req, res) => {
+router.all(updateCommandRoutes, async (req, res) => {
 	if (!isValidLoginRequest(req)) {
 		return sendText(res, 400, responses.commandFailure);
 	}
 
 	const deviceIdentity = getDeviceIdentity(req);
+	await rememberDeviceRequest(deviceIdentity, "update-command");
 	const cmdId = req.query["cmd-id"] ?? req.body["cmd-id"];
 	const status = req.query.status ?? req.body.status;
 
@@ -199,13 +241,13 @@ router.all(updateCommandRoutes, (req, res) => {
 		console.warn(`[updatecmd-validation] ${deviceIdentity.deviceType}:${deviceIdentity.serialNo}`, validation.errors);
 	}
 
-	const completedCommand = completeCommand(deviceIdentity, result);
+	const completedCommand = await completeCommand(deviceIdentity, result);
 
 	if (!completedCommand) {
 		return sendText(res, 404, responses.commandFailure);
 	}
 
-	const payload = hasQueuedCommand(deviceIdentity) ? responses.updateCommandAvailable : responses.updateCommandIdle;
+	const payload = (await hasQueuedCommand(deviceIdentity)) ? responses.updateCommandAvailable : responses.updateCommandIdle;
 
 	console.log(
 		`[command-complete] ${deviceIdentity.deviceType}:${deviceIdentity.serialNo} ${completedCommand ? serializeText({ "cmd-id": completedCommand.cmdId, status: result.status }) : "no in-flight command"}`,
@@ -214,23 +256,25 @@ router.all(updateCommandRoutes, (req, res) => {
 	return sendText(res, 200, payload);
 });
 
-router.all(getConfigurationRoutes, (req, res) => {
+router.all(getConfigurationRoutes, async (req, res) => {
 	if (!isValidLoginRequest(req)) {
 		return sendText(res, 400, responses.configurationFailure);
 	}
 
 	const deviceIdentity = getDeviceIdentity(req);
-	const configuration = takeNextConfiguration(deviceIdentity);
+	await rememberDeviceRequest(deviceIdentity, "get-configuration");
+	const configuration = await takeNextConfiguration(deviceIdentity);
 
 	return sendText(res, configuration ? 200 : 404, configurationToResponse(configuration));
 });
 
-router.all(updateConfigurationRoutes, (req, res) => {
+router.all(updateConfigurationRoutes, async (req, res) => {
 	if (!isValidLoginRequest(req)) {
 		return sendText(res, 400, responses.configurationFailure);
 	}
 
 	const deviceIdentity = getDeviceIdentity(req);
+	await rememberDeviceRequest(deviceIdentity, "update-configuration");
 	const configId = req.query["config-id"] ?? req.body["config-id"];
 	const status = req.query.status ?? req.body.status;
 
@@ -238,7 +282,7 @@ router.all(updateConfigurationRoutes, (req, res) => {
 		return sendText(res, 400, responses.configurationFailure);
 	}
 
-	const completed = completeConfiguration(deviceIdentity, {
+	const completed = await completeConfiguration(deviceIdentity, {
 		configId: String(configId),
 		status: String(status),
 		params: { ...req.query, ...req.body },
@@ -248,17 +292,18 @@ router.all(updateConfigurationRoutes, (req, res) => {
 		return sendText(res, 404, responses.configurationFailure);
 	}
 
-	const payload = hasQueuedConfiguration(deviceIdentity) ? responses.updateConfigurationAvailable : responses.updateConfigurationIdle;
+	const payload = (await hasQueuedConfiguration(deviceIdentity)) ? responses.updateConfigurationAvailable : responses.updateConfigurationIdle;
 
 	return sendText(res, 200, payload);
 });
 
-router.all(setEventRoutes, (req, res) => {
+router.all(setEventRoutes, async (req, res) => {
 	if (!isValidLoginRequest(req)) {
 		return sendText(res, 400, responses.eventFailure);
 	}
 
 	const deviceIdentity = getDeviceIdentity(req);
+	await rememberDeviceRequest(deviceIdentity, "set-event");
 	const params = { ...req.query, ...req.body };
 	const validation = validateEvent(params);
 
@@ -268,12 +313,13 @@ router.all(setEventRoutes, (req, res) => {
 	}
 
 	const event = recordEvent(deviceIdentity, params);
+	await persistEvent(deviceIdentity, event, params);
 
 	console.log(`[event-recorded] ${deviceIdentity.deviceType}:${deviceIdentity.serialNo} evt_id=${event.eventId} seq-no=${event.seqNo}`);
 	return sendText(res, 200, responses.eventSuccess);
 });
 
-router.get("/admin/commands/:deviceType/:serialNo", (req, res) => {
+router.get("/admin/commands/:deviceType/:serialNo", async (req, res) => {
 	if (!isLocalhost(req)) {
 		return res.status(403).json({ error: "Admin command queue is only available from localhost." });
 	}
@@ -287,10 +333,10 @@ router.get("/admin/commands/:deviceType/:serialNo", (req, res) => {
 		return res.status(400).json({ error: "Invalid deviceType or serialNo." });
 	}
 
-	return res.json(getState(deviceIdentity));
+	return res.json(await getState(deviceIdentity));
 });
 
-router.get("/admin/users/:deviceType/:serialNo", (req, res) => {
+router.get("/admin/users/:deviceType/:serialNo", async (req, res) => {
 	if (!isLocalhost(req)) {
 		return res.status(403).json({ error: "User configuration is only available from localhost." });
 	}
@@ -301,10 +347,34 @@ router.get("/admin/users/:deviceType/:serialNo", (req, res) => {
 		return res.status(400).json({ error: "Invalid deviceType or serialNo." });
 	}
 
-	return res.json(getConfigurationState(deviceIdentity));
+	return res.json(await getConfigurationState(deviceIdentity));
 });
 
-router.get("/admin/events/:deviceType/:serialNo", (req, res) => {
+router.get("/admin/devices/:deviceType/:serialNo/capabilities", (req, res) => {
+	if (!isLocalhost(req)) {
+		return res.status(403).json({ error: "Device capabilities are only available from localhost." });
+	}
+
+	const deviceIdentity = { deviceType: req.params.deviceType, serialNo: req.params.serialNo };
+	const connector = resolveConnector(deviceIdentity);
+
+	if (!connector) {
+		return res.status(404).json({ error: "No connector supports this device." });
+	}
+
+	return res.json({
+		...deviceIdentity,
+		connector: {
+			id: connector.id,
+			vendor: connector.vendor,
+			protocol: connector.protocol,
+			displayName: connector.displayName,
+		},
+		capabilities: connector.getCapabilities(deviceIdentity),
+	});
+});
+
+router.get("/admin/events/:deviceType/:serialNo", async (req, res) => {
 	if (!isLocalhost(req)) {
 		return res.status(403).json({ error: "Event tracking is only available from localhost." });
 	}
@@ -317,11 +387,11 @@ router.get("/admin/events/:deviceType/:serialNo", (req, res) => {
 
 	return res.json({
 		...deviceIdentity,
-		events: getEvents(deviceIdentity),
+		events: await getStoredEvents(deviceIdentity),
 	});
 });
 
-router.get("/admin/attendance/:deviceType/:serialNo", (req, res) => {
+router.get("/admin/attendance/:deviceType/:serialNo", async (req, res) => {
 	if (!isLocalhost(req)) {
 		return res.status(403).json({ error: "Attendance tracking is only available from localhost." });
 	}
@@ -334,7 +404,7 @@ router.get("/admin/attendance/:deviceType/:serialNo", (req, res) => {
 
 	return res.json({
 		...deviceIdentity,
-		events: getAttendanceEvents(deviceIdentity),
+		events: await getStoredAttendanceEvents(deviceIdentity),
 	});
 });
 

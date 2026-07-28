@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Circle,
   Clock3,
@@ -34,6 +35,9 @@ import {
   getAttendanceEvents,
   getCommandState,
   getDeviceEvents,
+  getDeviceCapabilities,
+  getDevices,
+  getSystemStatus,
   getUserState,
   queueCommand,
   queueUserConfiguration,
@@ -43,6 +47,8 @@ import {
   deriveAttendance,
   formatDeviceTimestamp,
   formatDuration,
+  getAttendanceAction,
+  getAttendanceDirection,
 } from "./api/attendance";
 import { categoryLabels, commandPresets, deviceTypes } from "./api/eventCatalog";
 
@@ -120,8 +126,20 @@ function EventAction({ action }) {
   const config = {
     in: { icon: LogIn, label: "Office in", tone: "positive" },
     out: { icon: LogOut, label: "Office out", tone: "warning" },
+    "official-work-in": { icon: LogIn, label: "Official work IN", tone: "info" },
+    "official-work-out": { icon: LogOut, label: "Official work OUT", tone: "info" },
+    "short-leave-in": { icon: ArrowDownLeft, label: "Short leave IN", tone: "warning" },
+    "short-leave-out": { icon: ArrowUpRight, label: "Short leave OUT", tone: "warning" },
+    "regular-in": { icon: LogIn, label: "Regular IN", tone: "positive" },
+    "regular-out": { icon: LogOut, label: "Regular OUT", tone: "warning" },
     "break-start": { icon: Coffee, label: "Break start", tone: "warning" },
     "break-end": { icon: Check, label: "Break end", tone: "positive" },
+    "overtime-in": { icon: Clock3, label: "Overtime IN", tone: "info" },
+    "overtime-out": { icon: Clock3, label: "Overtime OUT", tone: "info" },
+    "late-in-allowed": { icon: LogIn, label: "Late IN allowed", tone: "warning" },
+    "early-out-allowed": { icon: LogOut, label: "Early OUT allowed", tone: "warning" },
+    "smart-identification": { icon: Fingerprint, label: "Smart identification", tone: "info" },
+    "degrade-mode": { icon: ShieldAlert, label: "Degrade mode", tone: "warning" },
     unknown: { icon: Circle, label: "Unclassified", tone: "neutral" },
   }[action] || { icon: Circle, label: action, tone: "neutral" };
   const Icon = config.icon;
@@ -156,7 +174,7 @@ function SectionHeading({ eyebrow, title, detail, action }) {
   );
 }
 
-function DeviceHeader({ device, draftDevice, onDraftChange, onApply, syncing, connected, lastUpdated }) {
+function DeviceHeader({ device, draftDevice, devices, capabilities, onDraftChange, onApply, syncing, connected, lastUpdated }) {
   return (
     <header className="topbar">
       <div className="brand-lockup">
@@ -172,7 +190,8 @@ function DeviceHeader({ device, draftDevice, onDraftChange, onApply, syncing, co
         <select value={draftDevice.deviceType} onChange={(event) => onDraftChange({ ...draftDevice, deviceType: event.target.value })} aria-label="Device type">
           {deviceTypes.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
         </select>
-        <input value={draftDevice.serialNo} onChange={(event) => onDraftChange({ ...draftDevice, serialNo: event.target.value })} aria-label="Device serial number" placeholder="Serial number" maxLength={12} />
+        <input list="known-devices" value={draftDevice.serialNo} onChange={(event) => onDraftChange({ ...draftDevice, serialNo: event.target.value })} aria-label="Device serial number" placeholder="Serial number" maxLength={12} />
+        <datalist id="known-devices">{devices.map((knownDevice) => <option key={`${knownDevice.deviceType}:${knownDevice.serialNo}`} value={knownDevice.serialNo}>{`${deviceTypeLabel(knownDevice.deviceType)} / ${knownDevice.vendor || "Unknown vendor"}`}</option>)}</datalist>
         <button className="button button--compact" type="button" onClick={onApply} disabled={!draftDevice.serialNo || syncing}>
           {syncing ? <RefreshCw className="spin" size={15} /> : <ChevronRight size={15} />}
           Connect
@@ -182,13 +201,16 @@ function DeviceHeader({ device, draftDevice, onDraftChange, onApply, syncing, co
       <div className="topbar-meta">
         <span className="sync-status"><span className={`signal-icon ${connected ? "is-live" : ""}`}>{connected ? <Wifi size={15} /> : <WifiOff size={15} />}</span>{formatRefreshTime(lastUpdated)}</span>
         <span className="topbar-divider" />
-        <span className="device-id">{device.deviceType}:{device.serialNo}</span>
+        <span className="device-id">{capabilities?.connector?.displayName || `${device.deviceType}:${device.serialNo}`}</span>
       </div>
     </header>
   );
 }
 
-function Navigation({ activeTab, onTabChange }) {
+function Navigation({ activeTab, onTabChange, systemStatus }) {
+  const database = systemStatus?.database;
+  const persistenceLabel = database?.available ? "PostgreSQL persistence" : database?.configured ? "PostgreSQL setup needed" : "In-memory session";
+
   return (
     <nav className="tab-nav" aria-label="Dashboard sections">
       <div className="tab-nav__inner">
@@ -199,7 +221,7 @@ function Navigation({ activeTab, onTabChange }) {
           </button>
         ))}
       </div>
-      <span className="memory-note"><Database size={13} /> In-memory session</span>
+      <span className={`memory-note ${database?.available ? "memory-note--persistent" : database?.configured ? "memory-note--pending" : ""}`}><Database size={13} /> {persistenceLabel}</span>
     </nav>
   );
 }
@@ -282,12 +304,68 @@ function formatBreaks(breaks) {
 }
 
 function PunchRow({ event }) {
-  const action = event.attendanceType === "office-out" ? "out" : event.attendanceType === "office-in" ? "in" : "unknown";
+  const action = getAttendanceAction(event);
   return <div className="punch-row"><EventAction action={action} /><div className="punch-row__main"><strong>User {event.userId || "--"}</strong><span>{formatDeviceTimestamp(event)}</span></div><span className="punch-seq">#{event.seqNo}</span></div>;
 }
 
 function LoadingRows({ rows = 4, compact = false }) {
   return <div className={`loading-rows ${compact ? "loading-rows--compact" : ""}`}>{Array.from({ length: rows }, (_, index) => <div className="loading-row" key={index}><span /><span /><span /></div>)}</div>;
+}
+
+function CategoryFilter({ value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef(null);
+  const options = [["all", "All categories"], ...Object.entries(categoryLabels)];
+  const selectedLabel = options.find(([key]) => key === value)?.[1] || "All categories";
+
+  useEffect(() => {
+    function closeMenu(event) {
+      if (menuRef.current && !menuRef.current.contains(event.target)) setOpen(false);
+    }
+
+    document.addEventListener("mousedown", closeMenu);
+    return () => document.removeEventListener("mousedown", closeMenu);
+  }, []);
+
+  return (
+    <div className={`category-filter category-filter--${value}`} ref={menuRef}>
+      <button className="filter-menu-button" type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
+        <Filter size={14} />
+        <span className={`category-swatch category-swatch--${value}`} />
+        <span>{selectedLabel}</span>
+        <ChevronDown className={`filter-menu-chevron ${open ? "is-open" : ""}`} size={14} />
+      </button>
+      {open && <div className="category-menu" role="menu">{options.map(([key, label]) => <button className={`category-option category-option--${key} ${value === key ? "is-selected" : ""}`} key={key} type="button" role="menuitemradio" aria-checked={value === key} onClick={() => { onChange(key); setOpen(false); }}><span className={`category-swatch category-swatch--${key}`} /><span>{label}</span>{value === key && <Check size={14} />}</button>)}</div>}
+    </div>
+  );
+}
+
+function DirectionFilter({ value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef(null);
+  const options = [["all", "Any direction"], ["in", "Entry"], ["out", "Exit"]];
+  const selectedLabel = options.find(([key]) => key === value)?.[1] || "Any direction";
+
+  useEffect(() => {
+    function closeMenu(event) {
+      if (menuRef.current && !menuRef.current.contains(event.target)) setOpen(false);
+    }
+
+    document.addEventListener("mousedown", closeMenu);
+    return () => document.removeEventListener("mousedown", closeMenu);
+  }, []);
+
+  return (
+    <div className={`direction-filter direction-filter--${value}`} ref={menuRef}>
+      <button className="filter-menu-button" type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
+        <SlidersHorizontal size={14} />
+        <span className={`category-swatch direction-swatch--${value}`} />
+        <span>{selectedLabel}</span>
+        <ChevronDown className={`filter-menu-chevron ${open ? "is-open" : ""}`} size={14} />
+      </button>
+      {open && <div className="category-menu direction-menu" role="menu">{options.map(([key, label]) => <button className={`category-option direction-option direction-option--${key} ${value === key ? "is-selected" : ""}`} key={key} type="button" role="menuitemradio" aria-checked={value === key} onClick={() => { onChange(key); setOpen(false); }}><span className={`category-swatch direction-swatch--${key}`} /><span>{label}</span>{value === key && <Check size={14} />}</button>)}</div>}
+    </div>
+  );
 }
 
 function EventsView({ events, loading }) {
@@ -301,7 +379,7 @@ function EventsView({ events, loading }) {
     return [...events]
       .sort((left, right) => eventTimestampValue(right) - eventTimestampValue(left))
       .filter((event) => category === "all" || event.eventCategory === category)
-      .filter((event) => direction === "all" || (direction === "in" ? event.entryExit === "0" : event.entryExit === "1"))
+      .filter((event) => direction === "all" || (direction === "in" ? getAttendanceDirection(event) === "in" : getAttendanceDirection(event) === "out"))
       .filter((event) => !normalizedQuery || [event.eventId, event.eventDescription, event.userId, event.specialFunction, event.seqNo, ...(event.credentialFlags || [])].some((value) => String(value ?? "").toLowerCase().includes(normalizedQuery)))
       .slice(0, 250);
   }, [category, direction, events, query]);
@@ -316,14 +394,14 @@ function EventsView({ events, loading }) {
       <section className="panel event-panel">
         <div className="filter-bar">
           <label className="search-box"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search user, event, sequence..." /></label>
-          <label className="select-control"><Filter size={14} /><select value={category} onChange={(event) => setCategory(event.target.value)}><option value="all">All categories</option>{Object.entries(categoryLabels).filter(([key]) => key !== "unknown").map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-          <label className="select-control"><SlidersHorizontal size={14} /><select value={direction} onChange={(event) => setDirection(event.target.value)}><option value="all">Any direction</option><option value="in">Entry</option><option value="out">Exit</option></select></label>
+          <CategoryFilter value={category} onChange={setCategory} />
+          <DirectionFilter value={direction} onChange={setDirection} />
           <span className="filter-result">{filteredEvents.length} shown</span>
         </div>
         <div className="event-layout">
           <div className="table-scroll event-table-scroll">
             {loading && !events.length ? <LoadingRows rows={8} /> : filteredEvents.length ? <table className="data-table event-table"><thead><tr><th>Event</th><th>User</th><th>Device time</th><th>Action</th><th>Credential</th><th>Seq</th></tr></thead><tbody>
-              {filteredEvents.map((event) => <tr className={selectedEvent === event ? "is-selected" : ""} key={`${event.seqNo}-${event.receivedAt}`} onClick={() => setSelectedEvent(event)}><td><div className="event-name"><span className={`event-id event-id--${event.eventCategory}`}>{event.eventId}</span><div><strong>{event.eventDescription}</strong><small>{categoryLabels[event.eventCategory] || event.eventCategory}</small></div></div></td><td className="mono-cell">{event.userId || "--"}</td><td className="mono-cell">{formatDeviceTimestamp(event)}</td><td><EventAction action={event.entryExit === "0" ? "in" : event.entryExit === "1" ? "out" : "unknown"} /></td><td><span className="credential-list">{event.credentialFlags?.length ? event.credentialFlags.join(" + ") : "--"}</span></td><td className="mono-cell seq-cell">#{event.seqNo}</td></tr>)}
+              {filteredEvents.map((event) => <tr className={selectedEvent === event ? "is-selected" : ""} key={`${event.seqNo}-${event.receivedAt}`} onClick={() => setSelectedEvent(event)}><td><div className="event-name"><span className={`event-id event-id--${event.eventCategory}`}>{event.eventId}</span><div><strong>{event.eventDescription}</strong><small className={`event-category event-category--${event.eventCategory}`}>{categoryLabels[event.eventCategory] || event.eventCategory}</small></div></div></td><td className="mono-cell">{event.userId || "--"}</td><td className="mono-cell">{formatDeviceTimestamp(event)}</td><td><EventAction action={getAttendanceAction(event)} /></td><td><span className="credential-list">{event.credentialFlags?.length ? event.credentialFlags.join(" + ") : "--"}</span></td><td className="mono-cell seq-cell">#{event.seqNo}</td></tr>)}
             </tbody></table> : <EmptyState icon={Search} title="No matching events" detail="Try widening the filters or wait for another device signal." />}
           </div>
           <EventInspector event={selectedEvent} />
@@ -335,14 +413,18 @@ function EventsView({ events, loading }) {
 
 function EventInspector({ event }) {
   if (!event) return <aside className="inspector inspector--empty"><Fingerprint size={26} /><strong>Select an event</strong><span>Choose a row to inspect its raw fields and decoded values.</span></aside>;
-  return <aside className="inspector"><div className="inspector__header"><div><span className="eyebrow">Event detail</span><h3>{event.eventDescription}</h3></div><span className="event-id event-id--large">{event.eventId}</span></div><div className="inspector__time"><Clock3 size={15} /> {formatDeviceTimestamp(event)} <span>seq #{event.seqNo}</span></div><div className="detail-grid"><Detail label="User ID" value={event.userId || "Not supplied"} /><Detail label="Category" value={categoryLabels[event.eventCategory] || event.eventCategory} /><Detail label="Special function" value={`${event.specialFunction} (${event.specialFunctionCode ?? "--"})`} /><Detail label="Credential" value={event.credentialFlags?.join(" + ") || "Not supplied"} /><Detail label="Entry / exit" value={event.entryExit === "0" ? "Entry" : event.entryExit === "1" ? "Exit" : "Not supplied"} /><Detail label="Server received" value={event.receivedAt ? new Date(event.receivedAt).toLocaleTimeString() : "--"} /></div><div className="raw-fields"><span className="eyebrow">Raw event fields</span>{["field-1", "field-2", "field-3", "field-4", "field-5"].map((field) => <div className="raw-field" key={field}><span>{field}</span><code>{event.fields?.[field] === "" ? "empty" : event.fields?.[field] ?? "not supplied"}</code></div>)}</div></aside>;
+  const action = getAttendanceAction(event);
+  const direction = getAttendanceDirection(event);
+  const specialFunctionLabel = event.specialFunctionCode === "0" ? "None" : actionLabel(action);
+
+  return <aside className="inspector"><div className="inspector__header"><div><span className="eyebrow">Event detail</span><h3>{event.eventDescription}</h3></div><span className="event-id event-id--large">{event.eventId}</span></div><div className="inspector__time"><Clock3 size={15} /> {formatDeviceTimestamp(event)} <span>seq #{event.seqNo}</span></div><div className="detail-grid"><Detail label="User ID" value={event.userId || "Not supplied"} /><Detail label="Category" value={categoryLabels[event.eventCategory] || event.eventCategory} /><Detail label="Special function" value={`${specialFunctionLabel} (${event.specialFunctionCode ?? "--"})`} /><Detail label="Credential" value={event.credentialFlags?.join(" + ") || "Not supplied"} /><Detail label="Entry / exit" value={direction === "in" ? "Entry" : direction === "out" ? "Exit" : actionLabel(action)} /><Detail label="Server received" value={event.receivedAt ? new Date(event.receivedAt).toLocaleTimeString() : "--"} /></div><div className="raw-fields"><span className="eyebrow">Raw event fields</span>{["field-1", "field-2", "field-3", "field-4", "field-5"].map((field) => <div className="raw-field" key={field}><span>{field}</span><code>{event.fields?.[field] === "" ? "empty" : event.fields?.[field] ?? "not supplied"}</code></div>)}</div></aside>;
 }
 
 function Detail({ label, value }) {
   return <div className="detail-item"><span>{label}</span><strong>{value}</strong></div>;
 }
 
-function OperationsView({ device, commandState, userState, onCommandQueued, onConfigurationQueued, actionError }) {
+function OperationsView({ device, capabilities, commandState, userState, onCommandQueued, onConfigurationQueued, actionError }) {
   const [commandId, setCommandId] = useState("18");
   const [commandParams, setCommandParams] = useState({});
   const [userParams, setUserParams] = useState({ "ref-user-id": "", "user-index": "", "user-id": "", name: "" });
@@ -383,7 +465,7 @@ function OperationsView({ device, commandState, userState, onCommandQueued, onCo
 
   return (
     <div className="view-stack">
-      <SectionHeading eyebrow="Device operations" title="Queue work for the controller" detail="Commands are delivered on the device's next poll cycle." action={<span className="local-only"><ShieldAlert size={13} /> Local admin only</span>} />
+      <SectionHeading eyebrow="Device operations" title="Queue work for the controller" detail={`${capabilities?.capabilities?.commands?.length || "--"} commands · ${capabilities?.capabilities?.configurations?.length || "--"} configuration profiles · delivered on the next poll`} action={<span className="local-only"><ShieldAlert size={13} /> Local admin only</span>} />
       {(actionError || formMessage) && <div className={`notice notice--${formMessage?.tone || "error"}`}>{formMessage?.tone === "success" ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}<span>{formMessage?.text || actionError}</span>{formMessage && <button type="button" onClick={() => setFormMessage(null)}><X size={14} /></button>}</div>}
       <div className="operation-grid">
         <QueueStatus title="Command queue" icon={Command} state={commandState} type="command" />
@@ -410,7 +492,7 @@ export default function App() {
   const [device, setDevice] = useState(readStoredDevice);
   const [draftDevice, setDraftDevice] = useState(device);
   const [activeTab, setActiveTab] = useState("overview");
-  const [payload, setPayload] = useState({ events: [], attendanceEvents: [], commandState: null, userState: null });
+  const [payload, setPayload] = useState({ events: [], attendanceEvents: [], commandState: null, userState: null, devices: [], capabilities: null, systemStatus: null });
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -420,13 +502,16 @@ export default function App() {
   const sync = useCallback(async (showLoader = false) => {
     if (showLoader) setSyncing(true);
     try {
-      const [eventResponse, attendanceResponse, commandResponse, userResponse] = await Promise.all([
+      const [eventResponse, attendanceResponse, commandResponse, userResponse, devicesResponse, capabilitiesResponse, systemStatus] = await Promise.all([
         getDeviceEvents(device),
         getAttendanceEvents(device),
         getCommandState(device),
         getUserState(device),
+        getDevices(),
+        getDeviceCapabilities(device),
+        getSystemStatus(),
       ]);
-      setPayload({ events: eventResponse.events || [], attendanceEvents: attendanceResponse.events || [], commandState: commandResponse, userState: userResponse });
+      setPayload({ events: eventResponse.events || [], attendanceEvents: attendanceResponse.events || [], commandState: commandResponse, userState: userResponse, devices: devicesResponse.devices || [], capabilities: capabilitiesResponse, systemStatus });
       setConnected(true);
       setError("");
       setLastUpdated(new Date());
@@ -455,20 +540,20 @@ export default function App() {
     }
     const nextDevice = { deviceType: draftDevice.deviceType, serialNo };
     localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify(nextDevice));
-    setPayload({ events: [], attendanceEvents: [], commandState: null, userState: null });
+    setPayload({ events: [], attendanceEvents: [], commandState: null, userState: null, devices: [], capabilities: null, systemStatus: null });
     setLoading(true);
     setDevice(nextDevice);
   };
 
   return (
     <div className="app-shell">
-      <DeviceHeader device={device} draftDevice={draftDevice} onDraftChange={setDraftDevice} onApply={applyDevice} syncing={syncing} connected={connected} lastUpdated={lastUpdated} />
-      <Navigation activeTab={activeTab} onTabChange={setActiveTab} />
+      <DeviceHeader device={device} draftDevice={draftDevice} devices={payload.devices} capabilities={payload.capabilities} onDraftChange={setDraftDevice} onApply={applyDevice} syncing={syncing} connected={connected} lastUpdated={lastUpdated} />
+      <Navigation activeTab={activeTab} onTabChange={setActiveTab} systemStatus={payload.systemStatus} />
       <main className="main-content">
         {error && <div className="global-error"><WifiOff size={16} /><span>{error}</span><button type="button" onClick={() => sync(true)}><RefreshCw size={14} /> Retry</button></div>}
         {activeTab === "overview" && <Overview records={records} events={payload.events} loading={loading} onGoToEvents={() => setActiveTab("events")} />}
         {activeTab === "events" && <EventsView events={payload.events} loading={loading} />}
-        {activeTab === "operations" && <OperationsView device={device} commandState={payload.commandState} userState={payload.userState} onCommandQueued={() => sync(true)} onConfigurationQueued={() => sync(true)} actionError={error} />}
+        {activeTab === "operations" && <OperationsView device={device} capabilities={payload.capabilities} commandState={payload.commandState} userState={payload.userState} onCommandQueued={() => sync(true)} onConfigurationQueued={() => sync(true)} actionError={error} />}
       </main>
       <footer className="app-footer"><span><span className="footer-dot" /> Local control plane</span><span>Auto-refresh every 10s</span><span>Device time is authoritative</span></footer>
     </div>

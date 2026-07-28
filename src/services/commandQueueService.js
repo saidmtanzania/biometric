@@ -1,6 +1,8 @@
 const commandQueues = new Map();
 const inFlightCommands = new Map();
 const completedCommands = [];
+const { isDatabaseConfigured } = require("../db");
+const operationRepository = require("../repositories/operationRepository");
 
 function getDeviceKey({ deviceType, serialNo }) {
 	return `${deviceType}:${serialNo}`;
@@ -20,7 +22,11 @@ function sameCommand(leftCommand, rightCommand) {
 	return leftCommand.cmdId === rightCommand.cmdId && JSON.stringify(leftCommand.params || {}) === JSON.stringify(rightCommand.params || {});
 }
 
-function queueCommand(deviceIdentity, command) {
+async function queueCommand(deviceIdentity, command) {
+	if (isDatabaseConfigured()) {
+		return operationRepository.queueOperation(deviceIdentity, command);
+	}
+
 	const deviceKey = getDeviceKey(deviceIdentity);
 	const queue = getQueue(deviceIdentity);
 	const queuedCommand = {
@@ -51,11 +57,19 @@ function queueCommand(deviceIdentity, command) {
 	};
 }
 
-function hasQueuedCommand(deviceIdentity) {
+async function hasQueuedCommand(deviceIdentity) {
+	if (isDatabaseConfigured()) {
+		return operationRepository.hasQueuedOperation(deviceIdentity);
+	}
+
 	return getQueue(deviceIdentity).length > 0;
 }
 
-function takeNextCommand(deviceIdentity) {
+async function takeNextCommand(deviceIdentity) {
+	if (isDatabaseConfigured()) {
+		return operationRepository.claimNextOperation(deviceIdentity);
+	}
+
 	const deviceKey = getDeviceKey(deviceIdentity);
 	const command = getQueue(deviceIdentity).shift();
 
@@ -69,7 +83,11 @@ function takeNextCommand(deviceIdentity) {
 	return inFlightCommands.get(deviceKey);
 }
 
-function completeCommand(deviceIdentity, result) {
+async function completeCommand(deviceIdentity, result) {
+	if (isDatabaseConfigured()) {
+		return operationRepository.completeOperation(deviceIdentity, result.cmdId, result);
+	}
+
 	const deviceKey = getDeviceKey(deviceIdentity);
 	const command = inFlightCommands.get(deviceKey);
 
@@ -89,7 +107,11 @@ function completeCommand(deviceIdentity, result) {
 	return completedCommand;
 }
 
-function getState(deviceIdentity) {
+async function getState(deviceIdentity) {
+	if (isDatabaseConfigured()) {
+		return operationRepository.getState(deviceIdentity);
+	}
+
 	const deviceKey = getDeviceKey(deviceIdentity);
 
 	return {
