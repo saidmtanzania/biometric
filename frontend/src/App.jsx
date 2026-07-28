@@ -59,7 +59,7 @@ import {
   getAttendanceDirection,
   isUserAttendanceEvent,
 } from "./api/attendance";
-import { categoryLabels, commandPresets, credentialCountTypes, deviceTypes, enrollmentCredentialTypes, userCommandCatalog } from "./api/eventCatalog";
+import { categoryLabels, commandParameterDefinitions, commandPresets, credentialCountTypes, deviceTypes, enrollmentCredentialTypes, userCommandCatalog } from "./api/eventCatalog";
 
 const DEVICE_STORAGE_KEY = "biometric-control-room-device";
 
@@ -747,9 +747,47 @@ function ProfileResult({ operation }) {
   return <section className={`profile-result profile-result--${operation.state}`}><div><span className="eyebrow">Last user profile acknowledgement</span><strong>config-id {operation.configId} · {operation.state}</strong><small>User {operation.params?.["user-id"] || "--"} · operation #{operation.id} · device status {operation.result?.status ?? "--"}</small></div><details><summary>Raw acknowledgement</summary><pre>{JSON.stringify(operation.result || {}, null, 2)}</pre></details></section>;
 }
 
+function validateCommandForm(commandId, params) {
+  const userIdCommands = new Set(["2", "3", "4", "6", "7", "8", "9"]);
+  const credentialTypeCommands = new Set(["2", "3", "4", "5", "6"]);
+
+  if (commandId === "1") return validateEnrollmentForm(params);
+  if (userIdCommands.has(commandId) && !/^[A-Za-z0-9]{1,15}$/.test(String(params["user-id"] || ""))) {
+    return "User ID is required and must be 1 to 15 letters or numbers.";
+  }
+  if (credentialTypeCommands.has(commandId) && !/^[123]$/.test(String(params["cred-type"] || ""))) {
+    return "Credential type must be 1 (Card), 2 (Finger), or 3 (Palm).";
+  }
+  if (commandId === "3") {
+    if (params["finger-no"] !== undefined && !/^(?:0|[1-9]|10)$/.test(String(params["finger-no"]))) return "Finger index must be between 0 and 10.";
+    if (params["card-no"] !== undefined && !/^[012]$/.test(String(params["card-no"]))) return "Card index must be 0, 1, or 2.";
+    if (params["palm-no"] !== undefined && !/^(?:0|[1-9]|10)$/.test(String(params["palm-no"]))) return "Palm index must be between 0 and 10.";
+  }
+  if (["4"].includes(commandId)) {
+    if (params["finger-no"] !== undefined && !/^(?:[1-9]|10)$/.test(String(params["finger-no"]))) return "Finger index must be between 1 and 10.";
+    if (params["palm-no"] !== undefined && !/^(?:[1-9]|10)$/.test(String(params["palm-no"]))) return "Palm index must be between 1 and 10.";
+  }
+  if (["8", "9"].includes(commandId) && !/^[0123]$/.test(String(params["photo-format"] || ""))) return "Photo format must be 0 (JPEG), 1 (JPG), 2 (PNG), or 3 (BMP).";
+  if (commandId === "9" && !String(params.data || "").trim()) return "Photo data is required for set-user-photo.";
+
+  return "";
+}
+
+function CommandParameterFields({ commandId, params, onChange }) {
+  const fields = commandParameterDefinitions[commandId] || [];
+
+  if (!fields.length) {
+    return <div className="user-command-empty"><Info size={14} /><span>This command has no request fields. The device response will appear after acknowledgement.</span></div>;
+  }
+
+  return <div className="form-fields form-fields--two">{fields.map((field) => field.options ? <FormSelect key={field.key} label={field.label} value={params[field.key] || field.options[0][0]} options={field.options} onChange={(value) => onChange(field.key, value)} /> : field.multiline ? <label className="field-label" key={field.key}><span>{field.label}</span><textarea value={params[field.key] || ""} placeholder={field.placeholder} onChange={(event) => onChange(field.key, event.target.value)} /></label> : <FormField key={field.key} label={field.label} value={params[field.key] || ""} placeholder={field.placeholder} onChange={(value) => onChange(field.key, value)} />)}</div>;
+}
+
 function OperationsView({ device, devices, capabilities, commandState, userState, onCommandQueued, onConfigurationQueued, actionError }) {
   const [commandId, setCommandId] = useState("18");
   const [commandParams, setCommandParams] = useState({});
+  const [advancedCommandParams, setAdvancedCommandParams] = useState("");
+  const [confirmCommand, setConfirmCommand] = useState(false);
   const [userParams, setUserParams] = useState({
     "ref-user-id": "",
     "user-index": "",
@@ -773,20 +811,39 @@ function OperationsView({ device, devices, capabilities, commandState, userState
 
   const submitCommand = async (event) => {
     event.preventDefault();
+    let extraParams = {};
 
-    if (commandId === "1") {
-      const validationMessage = validateEnrollmentForm(commandParams);
-
-      if (validationMessage) {
-        setFormMessage({ tone: "error", text: validationMessage });
+    if (advancedCommandParams.trim()) {
+      try {
+        extraParams = JSON.parse(advancedCommandParams);
+      } catch {
+        setFormMessage({ tone: "error", text: "Additional command fields must be valid JSON." });
         return;
       }
+
+      if (!extraParams || Array.isArray(extraParams) || typeof extraParams !== "object") {
+        setFormMessage({ tone: "error", text: "Additional command fields must be a JSON object." });
+        return;
+      }
+    }
+
+    const params = Object.fromEntries(Object.entries({ ...commandParams, ...extraParams }).filter(([, value]) => value !== "" && value !== undefined));
+    const validationMessage = validateCommandForm(commandId, params);
+
+    if (validationMessage) {
+      setFormMessage({ tone: "error", text: validationMessage });
+      return;
+    }
+
+    if (selectedPreset?.requiresConfirmation && !confirmCommand) {
+      setFormMessage({ tone: "error", text: "Confirm this destructive or disruptive device command before queueing it." });
+      return;
     }
 
     setSubmitting("command");
     setFormMessage(null);
     try {
-      await queueCommand({ device, cmdId: commandId, params: commandParams });
+      await queueCommand({ device, cmdId: commandId, params });
       setFormMessage({ tone: "success", text: "Command added to the device queue." });
       onCommandQueued();
     } catch (error) {
@@ -798,7 +855,10 @@ function OperationsView({ device, devices, capabilities, commandState, userState
 
   function setCommandType(commandValue) {
     setCommandId(commandValue);
-    setCommandParams(commandValue === "1" ? { "cred-type": "3", "finger-no": "1" } : {});
+    const defaults = Object.fromEntries((commandParameterDefinitions[commandValue] || []).filter((field) => field.options).map((field) => [field.key, field.options[0][0]]));
+    setCommandParams(commandValue === "1" ? { "cred-type": "3", "finger-no": "1" } : defaults);
+    setAdvancedCommandParams("");
+    setConfirmCommand(false);
   }
 
   function setCredentialType(credentialType) {
@@ -876,7 +936,7 @@ function OperationsView({ device, devices, capabilities, commandState, userState
         <QueueStatus title="User configuration" icon={Users} state={userState} type="configuration" />
       </div>
       <div className="forms-grid">
-        <section className="panel form-panel"><div className="panel-heading"><div><span className="eyebrow">Command pipeline</span><h3>Send a device command</h3></div><Terminal size={17} className="panel-icon" /></div><form onSubmit={submitCommand}><label className="field-label">Command<select value={commandId} onChange={(event) => setCommandType(event.target.value)}>{commandPresets.map((preset) => <option key={preset.id} value={preset.id}>{preset.id} · {preset.label}</option>)}</select></label><p className="field-help">{selectedPreset?.description}</p>{lastEnrollment && <EnrollmentResult operation={lastEnrollment} onLoadRetry={lastEnrollment.state === "failed" ? loadFailedEnrollment : undefined} />}{commandId === "1" && <div className="form-fields form-fields--two"><FormSelect label="Enrollment type (cred-type)" value={commandParams["cred-type"] || "3"} options={enrollmentCredentialTypes.map((type) => [type.value, `${type.value} · ${type.label}`])} onChange={setCredentialType} /><FormField label="User ID (user-id)" value={commandParams["user-id"] || ""} placeholder="Up to 15 chars" onChange={(value) => setCommandParams({ ...commandParams, "user-id": value })} />{(() => { const selectedType = enrollmentCredentialTypes.find((type) => type.value === (commandParams["cred-type"] || "3")); return <FormField label={selectedType?.fieldLabel || "Enrollment count"} value={commandParams[selectedType?.field] || "1"} placeholder="1 - 10" onChange={(value) => setCommandParams({ ...commandParams, [selectedType?.field]: value })} />; })()}</div>}<button className="button button--primary" type="submit" disabled={submitting === "command"}><Send size={15} />{submitting === "command" ? "Queueing..." : "Queue command"}</button></form></section>
+        <section className="panel form-panel"><div className="panel-heading"><div><span className="eyebrow">Command pipeline</span><h3>Send a device command</h3></div><Terminal size={17} className="panel-icon" /></div><form onSubmit={submitCommand}><label className="field-label">Command<select value={commandId} onChange={(event) => setCommandType(event.target.value)}>{commandPresets.map((preset) => <option key={preset.id} value={preset.id}>{preset.id} · {preset.label}</option>)}</select></label><div className="user-command-meta"><span>{selectedPreset?.description}</span><span className={`risk-pill risk-pill--${selectedPreset?.risk}`}>{selectedPreset?.risk || "standard"}</span></div>{lastEnrollment && <EnrollmentResult operation={lastEnrollment} onLoadRetry={lastEnrollment.state === "failed" ? loadFailedEnrollment : undefined} />}{commandId === "1" ? <div className="form-fields form-fields--two"><FormSelect label="Enrollment type (cred-type)" value={commandParams["cred-type"] || "3"} options={enrollmentCredentialTypes.map((type) => [type.value, `${type.value} · ${type.label}`])} onChange={setCredentialType} /><FormField label="User ID (user-id)" value={commandParams["user-id"] || ""} placeholder="Up to 15 chars" onChange={(value) => setCommandParams({ ...commandParams, "user-id": value })} />{(() => { const selectedType = enrollmentCredentialTypes.find((type) => type.value === (commandParams["cred-type"] || "3")); return <FormField label={selectedType?.fieldLabel || "Enrollment count"} value={commandParams[selectedType?.field] || "1"} placeholder="1 - 10" onChange={(value) => setCommandParams({ ...commandParams, [selectedType?.field]: value })} />; })()}</div> : <CommandParameterFields commandId={commandId} params={commandParams} onChange={(key, value) => setCommandParams({ ...commandParams, [key]: value })} />}<label className="field-label"><span>Additional protocol fields (JSON)</span><textarea value={advancedCommandParams} placeholder='{"data-1":"template-or-vendor-field"}' onChange={(event) => setAdvancedCommandParams(event.target.value)} /></label>{selectedPreset?.requiresConfirmation && <label className="confirm-check"><input type="checkbox" checked={confirmCommand} onChange={(event) => setConfirmCommand(event.target.checked)} /> <span>I understand this command may alter access, door, firmware, alarm, or device state.</span></label>}<button className={`button ${selectedPreset?.requiresConfirmation ? "button--danger" : "button--primary"}`} type="submit" disabled={submitting === "command"}><Send size={15} />{submitting === "command" ? "Queueing..." : "Queue command"}</button></form></section>
         <section className="panel form-panel"><div className="panel-heading"><div><span className="eyebrow">User registry</span><h3>Queue a user profile</h3></div><UserRound size={17} className="panel-icon" /></div><form onSubmit={submitUser}><div className="form-fields form-fields--two"><FormField label="Reference user ID" value={userParams["ref-user-id"]} placeholder="8 digits" onChange={(value) => setUserParams({ ...userParams, "ref-user-id": value })} /><FormField label="User index" value={userParams["user-index"]} placeholder="Device index" onChange={(value) => setUserParams({ ...userParams, "user-index": value })} /><FormField label="User ID" value={userParams["user-id"]} placeholder="Up to 15 chars" onChange={(value) => setUserParams({ ...userParams, "user-id": value })} /><FormField label="Name" value={userParams.name} placeholder="Display name" onChange={(value) => setUserParams({ ...userParams, name: value })} /><FormSelect label="User active" value={userParams["user-active"]} options={[["1", "Active"], ["0", "Inactive"]]} onChange={(value) => setUserParams({ ...userParams, "user-active": value })} /><FormSelect label="VIP" value={userParams.vip} options={[["0", "No"], ["1", "Yes"]]} onChange={(value) => setUserParams({ ...userParams, vip: value })} /><FormSelect label="Validity enabled" value={userParams["validity-enable"]} options={[["0", "Disabled"], ["1", "Enabled"]]} onChange={(value) => setUserParams({ ...userParams, "validity-enable": value })} /><FormField label="End date DD" value={userParams["validity-date-dd"]} placeholder="DD" onChange={(value) => setUserParams({ ...userParams, "validity-date-dd": value })} /><FormField label="End date MM" value={userParams["validity-date-mm"]} placeholder="MM" onChange={(value) => setUserParams({ ...userParams, "validity-date-mm": value })} /><FormField label="End date YYYY" value={userParams["validity-date-yyyy"]} placeholder="YYYY" onChange={(value) => setUserParams({ ...userParams, "validity-date-yyyy": value })} /><FormField label="User PIN" value={userParams["user-pin"]} placeholder="1 - 6 digits" onChange={(value) => setUserParams({ ...userParams, "user-pin": value })} /><FormSelect label="Bypass finger" value={userParams["by-pass-finger"]} options={[["0", "Disabled"], ["1", "Enabled"]]} onChange={(value) => setUserParams({ ...userParams, "by-pass-finger": value })} /><FormSelect label="Bypass palm" value={userParams["by-pass-palm"]} options={[["0", "Disabled"], ["1", "Enabled"]]} onChange={(value) => setUserParams({ ...userParams, "by-pass-palm": value })} /><FormField label="Card 1" value={userParams.card1} placeholder="64-bit card value" onChange={(value) => setUserParams({ ...userParams, card1: value })} /><FormField label="Card 2" value={userParams.card2} placeholder="64-bit card value" onChange={(value) => setUserParams({ ...userParams, card2: value })} /><FormField label="User group" value={userParams["user-group"]} placeholder="0 - 999" onChange={(value) => setUserParams({ ...userParams, "user-group": value })} /></div><p className="field-help">This maps to COSEC config-id 10. Biometric templates are enrolled separately with command 1; visitor, holiday, absentee, and active-day fields are not documented for this device profile.</p><button className="button button--primary" type="submit" disabled={submitting === "user"}><Send size={15} />{submitting === "user" ? "Queueing..." : "Queue user profile"}</button></form></section>
       </div>
     </div>

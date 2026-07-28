@@ -10,9 +10,70 @@ export const deviceTypes = [
 ];
 
 export const commandPresets = [
-  { id: "18", label: "Heartbeat / no-op", description: "Queue a harmless command to verify the poll loop." },
-  { id: "1", label: "Enroll credential", description: "Enroll a credential after providing the required fields." },
+  { id: "1", label: "Enroll credential", description: "Enroll a card, finger, or palm credential for a user.", risk: "high" },
+  { id: "2", label: "Delete credential", description: "Delete a specific card, finger, or palm credential from a user.", risk: "high" },
+  { id: "3", label: "Get credential", description: "Read credential data for a user from the device.", risk: "medium" },
+  { id: "4", label: "Set credential", description: "Write credential data or templates for a user.", risk: "high" },
+  { id: "5", label: "Delete all credentials", description: "Delete one credential type for every user on the device.", risk: "critical", requiresConfirmation: true },
+  { id: "6", label: "Get credential count", description: "Read Card, Finger, or Palm count for one user.", risk: "low" },
+  { id: "7", label: "Delete user", description: "Delete a user profile from the device.", risk: "high", requiresConfirmation: true },
+  { id: "8", label: "Get user photo", description: "Read a user photo from the device.", risk: "medium" },
+  { id: "9", label: "Set user photo", description: "Write a base64 user photo to the device.", risk: "high" },
+  { id: "10", label: "Clear alarm", description: "Clear the active alarm on the device.", risk: "high" },
+  { id: "11", label: "Acknowledge alarm", description: "Acknowledge the active alarm on the device.", risk: "medium" },
+  { id: "12", label: "Lock door", description: "Lock the controlled door.", risk: "high", requiresConfirmation: true },
+  { id: "13", label: "Unlock door", description: "Unlock the controlled door.", risk: "critical", requiresConfirmation: true },
+  { id: "14", label: "Normalize door", description: "Return the door to its normalized state.", risk: "medium" },
+  { id: "15", label: "Open door", description: "Open the door through relay operation.", risk: "critical", requiresConfirmation: true },
+  { id: "16", label: "Get current event sequence", description: "Read the current event sequence and rollover count.", risk: "low" },
+  { id: "17", label: "Default device", description: "Soft factory-default the device.", risk: "critical", requiresConfirmation: true },
+  { id: "18", label: "Reboot device", description: "Restart the device.", risk: "high", requiresConfirmation: true },
+  { id: "19", label: "Activate auxiliary relay", description: "Activate the auxiliary relay.", risk: "high", requiresConfirmation: true },
+  { id: "20", label: "Deactivate auxiliary relay", description: "Deactivate the auxiliary relay.", risk: "high", requiresConfirmation: true },
+  { id: "21", label: "Firmware upgrade", description: "Ask the device to download firmware from its configured FTP server.", risk: "critical", requiresConfirmation: true },
+  { id: "22", label: "Get user count", description: "Read the total user count from the device.", risk: "low" },
 ];
+
+export const commandParameterDefinitions = {
+  "2": [
+    { key: "user-id", label: "User ID (user-id)", placeholder: "Up to 15 chars" },
+    { key: "cred-type", label: "Credential type (cred-type)", options: [["1", "1 · Card"], ["2", "2 · Finger"], ["3", "3 · Palm"]] },
+  ],
+  "3": [
+    { key: "user-id", label: "User ID (user-id)", placeholder: "Up to 15 chars" },
+    { key: "cred-type", label: "Credential type (cred-type)", options: [["1", "1 · Card"], ["2", "2 · Finger"], ["3", "3 · Palm"]] },
+    { key: "finger-no", label: "Finger index (finger-no)", placeholder: "0 - 10; 0 = all" },
+    { key: "card-no", label: "Card index (card-no)", placeholder: "0 - 2; 0 = all" },
+    { key: "palm-no", label: "Palm index (palm-no)", placeholder: "0 - 10; 0 = all" },
+  ],
+  "4": [
+    { key: "user-id", label: "User ID (user-id)", placeholder: "Up to 15 chars" },
+    { key: "cred-type", label: "Credential type (cred-type)", options: [["1", "1 · Card"], ["2", "2 · Finger"], ["3", "3 · Palm"]] },
+    { key: "finger-no", label: "Finger index (finger-no)", placeholder: "1 - 10" },
+    { key: "palm-no", label: "Palm index (palm-no)", placeholder: "1 - 10" },
+    { key: "card-1", label: "Card 1 value (card-1)", placeholder: "64-bit card value" },
+    { key: "card-2", label: "Card 2 value (card-2)", placeholder: "64-bit card value" },
+  ],
+  "5": [
+    { key: "cred-type", label: "Credential type (cred-type)", options: [["1", "1 · Card"], ["2", "2 · Finger"], ["3", "3 · Palm"]] },
+  ],
+  "6": [
+    { key: "user-id", label: "User ID (user-id)", placeholder: "Up to 15 chars" },
+    { key: "cred-type", label: "Credential type (cred-type)", options: [["1", "1 · Card"], ["2", "2 · Finger"], ["3", "3 · Palm"]] },
+  ],
+  "7": [
+    { key: "user-id", label: "User ID (user-id)", placeholder: "Up to 15 chars" },
+  ],
+  "8": [
+    { key: "user-id", label: "User ID (user-id)", placeholder: "Up to 15 chars" },
+    { key: "photo-format", label: "Photo format (photo-format)", options: [["0", "0 · JPEG"], ["1", "1 · JPG"], ["2", "2 · PNG"], ["3", "3 · BMP"]] },
+  ],
+  "9": [
+    { key: "user-id", label: "User ID (user-id)", placeholder: "Up to 15 chars" },
+    { key: "photo-format", label: "Photo format (photo-format)", options: [["0", "0 · JPEG"], ["1", "1 · JPG"], ["2", "2 · PNG"], ["3", "3 · BMP"]] },
+    { key: "data", label: "Photo data (data)", placeholder: "Base64 photo, max 50 KB", multiline: true },
+  ],
+};
 
 export const enrollmentCredentialTypes = [
   { value: "1", label: "Read Only Card", field: "card", fieldLabel: "Card count (card)" },

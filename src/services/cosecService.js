@@ -5,6 +5,7 @@ const credentialTypes = new Set(["1", "2", "3", "4"]);
 const credentialCountTypes = new Set(["1", "2", "3"]);
 const userCommandIds = new Set(["1", "2", "3", "4", "5", "6", "7", "8", "9", "22"]);
 const userCommandsRequiringId = new Set(["1", "2", "3", "4", "6", "7", "8", "9"]);
+const credentialTypeRequiredCommands = new Set(["2", "3", "4", "5"]);
 const enrollmentFlagValues = new Set(["0", "1"]);
 const enrollmentStringFields = new Set(["name", "designation", "branch", "department", "contact", "medical-history"]);
 const smartCardFlags = new Set([
@@ -277,18 +278,33 @@ function validateCommandParams(cmdId, params = {}) {
 
 		if (commandId === "6" && !credentialCountTypes.has(String(normalized["cred-type"] || ""))) {
 			errors.push("command 6 requires cred-type 1 (Card), 2 (Finger), or 3 (Palm).");
+		} else if (credentialTypeRequiredCommands.has(commandId) && !credentialCountTypes.has(String(normalized["cred-type"] || ""))) {
+			errors.push(`command ${commandId} requires cred-type 1 (Card), 2 (Finger), or 3 (Palm).`);
 		} else if (commandId !== "6" && normalized["cred-type"] !== undefined && !credentialTypes.has(String(normalized["cred-type"]))) {
 			errors.push("cred-type must be 1, 2, 3, or 4 when provided.");
 		}
 
 		for (const field of ["finger-no", "palm-no"]) {
-			if (normalized[field] !== undefined && !/^(?:[1-9]|10)$/.test(String(normalized[field]))) {
+			const pattern = commandId === "3" ? /^(?:0|[1-9]|10)$/ : /^(?:[1-9]|10)$/;
+			if (normalized[field] !== undefined && !pattern.test(String(normalized[field]))) {
 				errors.push(`${field} must be between 1 and 10.`);
 			}
 		}
 
+		if (commandId === "3" && normalized["card-no"] !== undefined && !/^[012]$/.test(String(normalized["card-no"]))) {
+			errors.push("card-no must be 0, 1, or 2.");
+		}
+
 		if (normalized.card !== undefined && !/^[12]$/.test(String(normalized.card))) {
 			errors.push("card must be 1 or 2 when provided.");
+		}
+
+		if (["8", "9"].includes(commandId) && !/^[0123]$/.test(String(normalized["photo-format"] || ""))) {
+			errors.push(`command ${commandId} requires photo-format 0 (JPEG), 1 (JPG), 2 (PNG), or 3 (BMP).`);
+		}
+
+		if (commandId === "9" && (typeof normalized.data !== "string" || normalized.data.length === 0 || normalized.data.length > 70000)) {
+			errors.push("command 9 requires photo data with a maximum encoded length of 70000 characters.");
 		}
 
 		return { valid: errors.length === 0, errors, params: normalized };
