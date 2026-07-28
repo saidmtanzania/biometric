@@ -445,7 +445,24 @@ function Detail({ label, value }) {
 function OperationsView({ device, capabilities, commandState, userState, onCommandQueued, onConfigurationQueued, actionError }) {
   const [commandId, setCommandId] = useState("18");
   const [commandParams, setCommandParams] = useState({});
-  const [userParams, setUserParams] = useState({ "ref-user-id": "", "user-index": "", "user-id": "", name: "" });
+  const [userParams, setUserParams] = useState({
+    "ref-user-id": "",
+    "user-index": "",
+    "user-id": "",
+    name: "",
+    "user-active": "1",
+    vip: "0",
+    "validity-enable": "0",
+    "validity-date-dd": "",
+    "validity-date-mm": "",
+    "validity-date-yyyy": "",
+    "user-pin": "",
+    "by-pass-finger": "0",
+    "by-pass-palm": "0",
+    card1: "",
+    card2: "",
+    "user-group": "0",
+  });
   const [submitting, setSubmitting] = useState("");
   const [formMessage, setFormMessage] = useState(null);
 
@@ -476,7 +493,8 @@ function OperationsView({ device, capabilities, commandState, userState, onComma
     setSubmitting("user");
     setFormMessage(null);
     try {
-      await queueUserConfiguration({ device, params: userParams });
+      const submissionParams = Object.fromEntries(Object.entries(userParams).filter(([, value]) => value !== ""));
+      await queueUserConfiguration({ device, params: submissionParams });
       setFormMessage({ tone: "success", text: "User configuration added to the queue." });
       onConfigurationQueued();
     } catch (error) {
@@ -498,7 +516,7 @@ function OperationsView({ device, capabilities, commandState, userState, onComma
       </div>
       <div className="forms-grid">
         <section className="panel form-panel"><div className="panel-heading"><div><span className="eyebrow">Command pipeline</span><h3>Send a device command</h3></div><Terminal size={17} className="panel-icon" /></div><form onSubmit={submitCommand}><label className="field-label">Command<select value={commandId} onChange={(event) => { setCommandId(event.target.value); setCommandParams({}); }}>{commandPresets.map((preset) => <option key={preset.id} value={preset.id}>{preset.id} · {preset.label}</option>)}</select></label><p className="field-help">{selectedPreset?.description}</p>{commandId === "1" && <div className="form-fields"><FormField label="Credential type" value={commandParams["cred-type"] || ""} placeholder="1 - 4" onChange={(value) => setCommandParams({ ...commandParams, "cred-type": value })} /><FormField label="User ID" value={commandParams["user-id"] || ""} placeholder="e.g. 00000005" onChange={(value) => setCommandParams({ ...commandParams, "user-id": value })} /><FormField label="Finger no." value={commandParams["finger-no"] || ""} placeholder="1 - 10" onChange={(value) => setCommandParams({ ...commandParams, "finger-no": value })} /></div>}<button className="button button--primary" type="submit" disabled={submitting === "command"}><Send size={15} />{submitting === "command" ? "Queueing..." : "Queue command"}</button></form></section>
-        <section className="panel form-panel"><div className="panel-heading"><div><span className="eyebrow">User registry</span><h3>Queue a user profile</h3></div><UserRound size={17} className="panel-icon" /></div><form onSubmit={submitUser}><div className="form-fields form-fields--two"><FormField label="Reference user ID" value={userParams["ref-user-id"]} placeholder="8 digits" onChange={(value) => setUserParams({ ...userParams, "ref-user-id": value })} /><FormField label="User index" value={userParams["user-index"]} placeholder="Device index" onChange={(value) => setUserParams({ ...userParams, "user-index": value })} /><FormField label="User ID" value={userParams["user-id"]} placeholder="Up to 15 chars" onChange={(value) => setUserParams({ ...userParams, "user-id": value })} /><FormField label="Name" value={userParams.name} placeholder="Display name" onChange={(value) => setUserParams({ ...userParams, name: value })} /></div><p className="field-help">The backend requires reference ID, index, and user ID. Additional enrollment fields can be added after this first profile.</p><button className="button button--primary" type="submit" disabled={submitting === "user"}><Send size={15} />{submitting === "user" ? "Queueing..." : "Queue user profile"}</button></form></section>
+        <section className="panel form-panel"><div className="panel-heading"><div><span className="eyebrow">User registry</span><h3>Queue a user profile</h3></div><UserRound size={17} className="panel-icon" /></div><form onSubmit={submitUser}><div className="form-fields form-fields--two"><FormField label="Reference user ID" value={userParams["ref-user-id"]} placeholder="8 digits" onChange={(value) => setUserParams({ ...userParams, "ref-user-id": value })} /><FormField label="User index" value={userParams["user-index"]} placeholder="Device index" onChange={(value) => setUserParams({ ...userParams, "user-index": value })} /><FormField label="User ID" value={userParams["user-id"]} placeholder="Up to 15 chars" onChange={(value) => setUserParams({ ...userParams, "user-id": value })} /><FormField label="Name" value={userParams.name} placeholder="Display name" onChange={(value) => setUserParams({ ...userParams, name: value })} /><FormSelect label="User active" value={userParams["user-active"]} options={[["1", "Active"], ["0", "Inactive"]]} onChange={(value) => setUserParams({ ...userParams, "user-active": value })} /><FormSelect label="VIP" value={userParams.vip} options={[["0", "No"], ["1", "Yes"]]} onChange={(value) => setUserParams({ ...userParams, vip: value })} /><FormSelect label="Validity enabled" value={userParams["validity-enable"]} options={[["0", "Disabled"], ["1", "Enabled"]]} onChange={(value) => setUserParams({ ...userParams, "validity-enable": value })} /><FormField label="End date DD" value={userParams["validity-date-dd"]} placeholder="DD" onChange={(value) => setUserParams({ ...userParams, "validity-date-dd": value })} /><FormField label="End date MM" value={userParams["validity-date-mm"]} placeholder="MM" onChange={(value) => setUserParams({ ...userParams, "validity-date-mm": value })} /><FormField label="End date YYYY" value={userParams["validity-date-yyyy"]} placeholder="YYYY" onChange={(value) => setUserParams({ ...userParams, "validity-date-yyyy": value })} /><FormField label="User PIN" value={userParams["user-pin"]} placeholder="1 - 6 digits" onChange={(value) => setUserParams({ ...userParams, "user-pin": value })} /><FormSelect label="Bypass finger" value={userParams["by-pass-finger"]} options={[["0", "Disabled"], ["1", "Enabled"]]} onChange={(value) => setUserParams({ ...userParams, "by-pass-finger": value })} /><FormSelect label="Bypass palm" value={userParams["by-pass-palm"]} options={[["0", "Disabled"], ["1", "Enabled"]]} onChange={(value) => setUserParams({ ...userParams, "by-pass-palm": value })} /><FormField label="Card 1" value={userParams.card1} placeholder="64-bit card value" onChange={(value) => setUserParams({ ...userParams, card1: value })} /><FormField label="Card 2" value={userParams.card2} placeholder="64-bit card value" onChange={(value) => setUserParams({ ...userParams, card2: value })} /><FormField label="User group" value={userParams["user-group"]} placeholder="0 - 999" onChange={(value) => setUserParams({ ...userParams, "user-group": value })} /></div><p className="field-help">This maps to COSEC config-id 10. Biometric templates are enrolled separately with command 1; visitor, holiday, absentee, and active-day fields are not documented for this device profile.</p><button className="button button--primary" type="submit" disabled={submitting === "user"}><Send size={15} />{submitting === "user" ? "Queueing..." : "Queue user profile"}</button></form></section>
       </div>
     </div>
   );
@@ -517,11 +535,23 @@ function validateUserForm(params) {
     return "User ID is required and must be 1 to 15 letters or numbers.";
   }
 
+  if (params["user-pin"] && !/^\d{1,6}$/.test(String(params["user-pin"]))) {
+    return "User PIN must contain 1 to 6 digits.";
+  }
+
+  if (params["validity-enable"] === "1" && (!params["validity-date-dd"] || !params["validity-date-mm"] || !params["validity-date-yyyy"])) {
+    return "A validity end date is required when validity is enabled.";
+  }
+
   return "";
 }
 
 function FormField({ label, value, placeholder, onChange }) {
   return <label className="field-label">{label}<input value={value || ""} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} /></label>;
+}
+
+function FormSelect({ label, value, options, onChange }) {
+  return <label className="field-label">{label}<select value={value} onChange={(event) => onChange(event.target.value)}>{options.map(([optionValue, optionLabel]) => <option key={optionValue} value={optionValue}>{optionLabel}</option>)}</select></label>;
 }
 
 function QueueStatus({ title, icon: Icon, state, type }) {

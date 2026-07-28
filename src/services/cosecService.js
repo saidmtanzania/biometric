@@ -65,6 +65,12 @@ function isValidDeviceIdentity({ deviceType, serialNo }) {
 	return allowedDeviceTypes.has(deviceType) && typeof serialNo === "string" && /^[A-Za-z0-9]{1,12}$/.test(serialNo);
 }
 
+function isUnsigned64(value) {
+	if (!/^\d+$/.test(String(value))) return false;
+
+	return BigInt(value) <= 18446744073709551615n;
+}
+
 function getDeviceIdentity(req) {
 	return {
 		deviceType: getRequestValue(req, "device-type"),
@@ -207,7 +213,7 @@ function validateUserConfiguration(params = {}) {
 	}
 
 	for (const field of userConfigurationFlags) {
-		if (normalized[field] !== undefined && !enrollmentFlagValues.has(String(normalized[field]))) {
+		if (normalized[field] !== undefined && normalized[field] !== "" && !enrollmentFlagValues.has(String(normalized[field]))) {
 			errors.push(`${field} must be 0 or 1.`);
 		}
 	}
@@ -225,13 +231,19 @@ function validateUserConfiguration(params = {}) {
 	}
 
 	for (const [field, maximum] of [["validity-date-dd", 31], ["validity-date-mm", 12], ["validity-date-yyyy", 2037], ["dob-dd", 31], ["dob-mm", 12], ["dob-yyyy", 2037], ["user-group", 999]]) {
-		if (normalized[field] !== undefined && (!/^\d+$/.test(String(normalized[field])) || Number(normalized[field]) < 0 || Number(normalized[field]) > maximum)) {
+		if (normalized[field] !== undefined && normalized[field] !== "" && (!/^\d+$/.test(String(normalized[field])) || Number(normalized[field]) < 0 || Number(normalized[field]) > maximum)) {
 			errors.push(`${field} is outside its documented range.`);
 		}
 	}
 
-	if (normalized["user-pin"] !== undefined && !/^\d{1,6}$/.test(String(normalized["user-pin"]))) {
+	if (normalized["user-pin"] !== undefined && normalized["user-pin"] !== "" && !/^\d{1,6}$/.test(String(normalized["user-pin"]))) {
 		errors.push("user-pin must contain 1 to 6 digits.");
+	}
+
+	for (const field of ["card1", "card2"]) {
+		if (normalized[field] !== undefined && normalized[field] !== "" && !isUnsigned64(normalized[field])) {
+			errors.push(`${field} must be an unsigned 64-bit decimal value.`);
+		}
 	}
 
 	return { valid: errors.length === 0, errors, params: normalized };
