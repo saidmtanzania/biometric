@@ -24,6 +24,9 @@ function getPool() {
 			max: databasePoolMax,
 			ssl: databaseSsl ? { rejectUnauthorized: false } : undefined,
 		});
+		pool.on("error", (error) => {
+			console.error(`[db-pool] ${error.message}`);
+		});
 	}
 
 	return pool;
