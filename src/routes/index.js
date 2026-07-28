@@ -31,6 +31,7 @@ const {
 const { getAttendanceEvents, getEvents, getStoredAttendanceEvents, getStoredEvents, persistEvent, recordEvent, validateEvent } = require("../services/eventService");
 const { listConnectors, resolveConnector } = require("../connectors");
 const { getDevices, registerDevice } = require("../services/deviceRegistryService");
+const { publishRealtime } = require("../realtime/webSocketHub");
 
 const router = express.Router();
 const loginRoutes = ["/matrix/login", "/login"];
@@ -92,13 +93,15 @@ function getUserConfigurationParams(req) {
 
 async function rememberDeviceRequest(deviceIdentity, requestType) {
 	const connector = resolveConnector(deviceIdentity);
-
-	return registerDevice(deviceIdentity, {
+	const device = await registerDevice(deviceIdentity, {
 		connectorId: connector?.id || "unknown",
 		vendor: connector?.vendor || "unknown",
 		protocol: connector?.protocol || "unknown",
 		requestType,
 	});
+
+	publishRealtime("device.updated", deviceIdentity, { device });
+	return device;
 }
 
 router.all(loginRoutes, async (req, res) => {
@@ -131,6 +134,8 @@ router.post("/admin/commands", async (req, res) => {
 	}
 
 	const queued = await queueCommand(deviceIdentity, { cmdId, params: validation.params });
+	const state = await getState(deviceIdentity);
+	publishRealtime("command.updated", deviceIdentity, { state });
 
 	return res.status(201).json({
 		...deviceIdentity,
@@ -155,9 +160,12 @@ router.post(["/admin/users", "/admin/configurations"], async (req, res) => {
 		return res.status(400).json({ error: "User configuration failed validation.", errors: validation.errors });
 	}
 
+	const queued = await queueConfiguration(deviceIdentity, validation.params);
+	publishRealtime("configuration.updated", deviceIdentity, { state: await getConfigurationState(deviceIdentity) });
+
 	return res.status(201).json({
 		...deviceIdentity,
-		...(await queueConfiguration(deviceIdentity, validation.params)),
+		...queued,
 	});
 });
 
@@ -211,6 +219,7 @@ router.all(getCommandRoutes, async (req, res) => {
 	const deviceIdentity = getDeviceIdentity(req);
 	await rememberDeviceRequest(deviceIdentity, "get-command");
 	const command = await takeNextCommand(deviceIdentity);
+	publishRealtime("command.updated", deviceIdentity, { state: await getState(deviceIdentity) });
 
 	return sendText(res, command ? 200 : 404, commandToResponse(command));
 });
@@ -248,6 +257,7 @@ router.all(updateCommandRoutes, async (req, res) => {
 	}
 
 	const payload = (await hasQueuedCommand(deviceIdentity)) ? responses.updateCommandAvailable : responses.updateCommandIdle;
+	publishRealtime("command.updated", deviceIdentity, { state: await getState(deviceIdentity) });
 
 	console.log(
 		`[command-complete] ${deviceIdentity.deviceType}:${deviceIdentity.serialNo} ${completedCommand ? serializeText({ "cmd-id": completedCommand.cmdId, status: result.status }) : "no in-flight command"}`,
@@ -264,6 +274,7 @@ router.all(getConfigurationRoutes, async (req, res) => {
 	const deviceIdentity = getDeviceIdentity(req);
 	await rememberDeviceRequest(deviceIdentity, "get-configuration");
 	const configuration = await takeNextConfiguration(deviceIdentity);
+	publishRealtime("configuration.updated", deviceIdentity, { state: await getConfigurationState(deviceIdentity) });
 
 	return sendText(res, configuration ? 200 : 404, configurationToResponse(configuration));
 });
@@ -293,6 +304,7 @@ router.all(updateConfigurationRoutes, async (req, res) => {
 	}
 
 	const payload = (await hasQueuedConfiguration(deviceIdentity)) ? responses.updateConfigurationAvailable : responses.updateConfigurationIdle;
+	publishRealtime("configuration.updated", deviceIdentity, { state: await getConfigurationState(deviceIdentity) });
 
 	return sendText(res, 200, payload);
 });
@@ -313,7 +325,8 @@ router.all(setEventRoutes, async (req, res) => {
 	}
 
 	const event = recordEvent(deviceIdentity, params);
-	await persistEvent(deviceIdentity, event, params);
+	const storedEvent = await persistEvent(deviceIdentity, event, params);
+	publishRealtime("event.created", deviceIdentity, { event: storedEvent });
 
 	console.log(`[event-recorded] ${deviceIdentity.deviceType}:${deviceIdentity.serialNo} evt_id=${event.eventId} seq-no=${event.seqNo}`);
 	return sendText(res, 200, responses.eventSuccess);

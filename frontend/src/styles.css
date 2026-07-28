@@ -279,6 +279,28 @@ input::placeholder {
   white-space: nowrap;
 }
 
+.realtime-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--amber);
+  font-family: var(--mono);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.realtime-link::before {
+  width: 5px;
+  height: 5px;
+  background: currentColor;
+  border-radius: 50%;
+  content: "";
+}
+
+.realtime-link.is-live {
+  color: var(--lime);
+}
+
 .signal-icon {
   display: grid;
   width: 24px;

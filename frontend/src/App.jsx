@@ -42,6 +42,7 @@ import {
   queueCommand,
   queueUserConfiguration,
 } from "./api/client";
+import { connectRealtime } from "./api/realtime";
 import {
   actionLabel,
   deriveAttendance,
@@ -53,7 +54,6 @@ import {
 import { categoryLabels, commandPresets, deviceTypes } from "./api/eventCatalog";
 
 const DEVICE_STORAGE_KEY = "biometric-control-room-device";
-const REFRESH_INTERVAL = 10000;
 
 const defaultDevice = {
   deviceType: "7",
@@ -89,6 +89,21 @@ function formatRefreshTime(value) {
 
 function deviceTypeLabel(value) {
   return deviceTypes.find((device) => device.value === String(value))?.label || `Type ${value}`;
+}
+
+function eventKey(event) {
+  return `${event.deviceType || ""}:${event.serialNo || ""}:${event.seqNo}:${event.eventId}`;
+}
+
+function mergeEvent(events, event) {
+  return [event, ...events.filter((currentEvent) => eventKey(currentEvent) !== eventKey(event))]
+    .sort((left, right) => eventTimestampValue(right) - eventTimestampValue(left))
+    .slice(0, 5000);
+}
+
+function mergeDevice(devices, device) {
+  return [device, ...devices.filter((currentDevice) => !(currentDevice.deviceType === device.deviceType && currentDevice.serialNo === device.serialNo))]
+    .sort((left, right) => String(right.lastSeenAt || "").localeCompare(String(left.lastSeenAt || "")));
 }
 
 function statusLabel(status) {
@@ -174,7 +189,7 @@ function SectionHeading({ eyebrow, title, detail, action }) {
   );
 }
 
-function DeviceHeader({ device, draftDevice, devices, capabilities, onDraftChange, onApply, syncing, connected, lastUpdated }) {
+function DeviceHeader({ device, draftDevice, devices, capabilities, onDraftChange, onApply, syncing, connected, realtimeConnected, lastUpdated }) {
   return (
     <header className="topbar">
       <div className="brand-lockup">
@@ -200,6 +215,7 @@ function DeviceHeader({ device, draftDevice, devices, capabilities, onDraftChang
 
       <div className="topbar-meta">
         <span className="sync-status"><span className={`signal-icon ${connected ? "is-live" : ""}`}>{connected ? <Wifi size={15} /> : <WifiOff size={15} />}</span>{formatRefreshTime(lastUpdated)}</span>
+        <span className={`realtime-link ${realtimeConnected ? "is-live" : ""}`}><span />{realtimeConnected ? "Realtime sync" : "Reconnecting"}</span>
         <span className="topbar-divider" />
         <span className="device-id">{capabilities?.connector?.displayName || `${device.deviceType}:${device.serialNo}`}</span>
       </div>
@@ -496,6 +512,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [error, setError] = useState("");
   const [lastUpdated, setLastUpdated] = useState(null);
 
@@ -524,11 +541,54 @@ export default function App() {
     }
   }, [device]);
 
+  const handleRealtimeMessage = useCallback((message) => {
+    if (message.device && (message.device.deviceType !== device.deviceType || message.device.serialNo !== device.serialNo)) {
+      return;
+    }
+
+    const data = message.data || {};
+
+    if (message.type === "event.created" && data.event) {
+      const event = data.event;
+
+      setPayload((current) => ({
+        ...current,
+        events: mergeEvent(current.events, event),
+        attendanceEvents: event.attendanceType ? mergeEvent(current.attendanceEvents, event) : current.attendanceEvents,
+      }));
+      setConnected(true);
+      setError("");
+      setLastUpdated(new Date(message.at || Date.now()));
+    }
+
+    if (message.type === "device.updated" && data.device) {
+      setPayload((current) => ({ ...current, devices: mergeDevice(current.devices, data.device) }));
+      setConnected(true);
+      setLastUpdated(new Date(message.at || Date.now()));
+    }
+
+    if (message.type === "command.updated" && data.state) {
+      setPayload((current) => ({ ...current, commandState: data.state }));
+      setLastUpdated(new Date(message.at || Date.now()));
+    }
+
+    if (message.type === "configuration.updated" && data.state) {
+      setPayload((current) => ({ ...current, userState: data.state }));
+      setLastUpdated(new Date(message.at || Date.now()));
+    }
+  }, [device]);
+
   useEffect(() => {
     sync(true);
-    const interval = window.setInterval(() => sync(false), REFRESH_INTERVAL);
-    return () => window.clearInterval(interval);
-  }, [sync]);
+    return connectRealtime({
+      device,
+      onMessage: handleRealtimeMessage,
+      onStatus: ({ state, reconnected }) => {
+        setRealtimeConnected(state === "open");
+        if (state === "open" && reconnected) sync(false);
+      },
+    });
+  }, [device, handleRealtimeMessage, sync]);
 
   const records = useMemo(() => deriveAttendance(payload.attendanceEvents), [payload.attendanceEvents]);
 
@@ -547,7 +607,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <DeviceHeader device={device} draftDevice={draftDevice} devices={payload.devices} capabilities={payload.capabilities} onDraftChange={setDraftDevice} onApply={applyDevice} syncing={syncing} connected={connected} lastUpdated={lastUpdated} />
+      <DeviceHeader device={device} draftDevice={draftDevice} devices={payload.devices} capabilities={payload.capabilities} onDraftChange={setDraftDevice} onApply={applyDevice} syncing={syncing} connected={connected} realtimeConnected={realtimeConnected} lastUpdated={lastUpdated} />
       <Navigation activeTab={activeTab} onTabChange={setActiveTab} systemStatus={payload.systemStatus} />
       <main className="main-content">
         {error && <div className="global-error"><WifiOff size={16} /><span>{error}</span><button type="button" onClick={() => sync(true)}><RefreshCw size={14} /> Retry</button></div>}
