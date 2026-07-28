@@ -50,6 +50,7 @@ import {
   formatDuration,
   getAttendanceAction,
   getAttendanceDirection,
+  isUserAttendanceEvent,
 } from "./api/attendance";
 import { categoryLabels, commandPresets, deviceTypes } from "./api/eventCatalog";
 
@@ -155,6 +156,7 @@ function EventAction({ action }) {
     "early-out-allowed": { icon: LogOut, label: "Early OUT allowed", tone: "warning" },
     "smart-identification": { icon: Fingerprint, label: "Smart identification", tone: "info" },
     "degrade-mode": { icon: ShieldAlert, label: "Degrade mode", tone: "warning" },
+    "not-applicable": { icon: Circle, label: "Not applicable", tone: "neutral" },
     unknown: { icon: Circle, label: "Unclassified", tone: "neutral" },
   }[action] || { icon: Circle, label: action, tone: "neutral" };
   const Icon = config.icon;
@@ -431,9 +433,9 @@ function EventInspector({ event }) {
   if (!event) return <aside className="inspector inspector--empty"><Fingerprint size={26} /><strong>Select an event</strong><span>Choose a row to inspect its raw fields and decoded values.</span></aside>;
   const action = getAttendanceAction(event);
   const direction = getAttendanceDirection(event);
-  const specialFunctionLabel = event.specialFunctionCode === "0" ? "None" : actionLabel(action);
+  const specialFunctionLabel = !isUserAttendanceEvent(event) ? "Not applicable" : event.specialFunctionCode === "0" ? "None" : actionLabel(action);
 
-  return <aside className="inspector"><div className="inspector__header"><div><span className="eyebrow">Event detail</span><h3>{event.eventDescription}</h3></div><span className="event-id event-id--large">{event.eventId}</span></div><div className="inspector__time"><Clock3 size={15} /> {formatDeviceTimestamp(event)} <span>seq #{event.seqNo}</span></div><div className="detail-grid"><Detail label="User ID" value={event.userId || "Not supplied"} /><Detail label="Category" value={categoryLabels[event.eventCategory] || event.eventCategory} /><Detail label="Special function" value={`${specialFunctionLabel} (${event.specialFunctionCode ?? "--"})`} /><Detail label="Credential" value={event.credentialFlags?.join(" + ") || "Not supplied"} /><Detail label="Entry / exit" value={direction === "in" ? "Entry" : direction === "out" ? "Exit" : actionLabel(action)} /><Detail label="Server received" value={event.receivedAt ? new Date(event.receivedAt).toLocaleTimeString() : "--"} /></div><div className="raw-fields"><span className="eyebrow">Raw event fields</span>{["field-1", "field-2", "field-3", "field-4", "field-5"].map((field) => <div className="raw-field" key={field}><span>{field}</span><code>{event.fields?.[field] === "" ? "empty" : event.fields?.[field] ?? "not supplied"}</code></div>)}</div></aside>;
+  return <aside className="inspector"><div className="inspector__header"><div><span className="eyebrow">Event detail</span><h3>{event.eventDescription}</h3></div><span className="event-id event-id--large">{event.eventId}</span></div><div className="inspector__time"><Clock3 size={15} /> {formatDeviceTimestamp(event)} <span>seq #{event.seqNo}</span></div><div className="detail-grid"><Detail label="User ID" value={event.userId || "Not supplied"} /><Detail label="Category" value={categoryLabels[event.eventCategory] || event.eventCategory} /><Detail label="Special function" value={`${specialFunctionLabel} (${event.specialFunctionCode ?? "--"})`} /><Detail label="Credential" value={event.credentialFlags?.length ? event.credentialFlags.join(" + ") : "Not applicable"} /><Detail label="Entry / exit" value={direction === "in" ? "Entry" : direction === "out" ? "Exit" : isUserAttendanceEvent(event) ? actionLabel(action) : "Not applicable"} /><Detail label="Server received" value={event.receivedAt ? new Date(event.receivedAt).toLocaleTimeString() : "--"} /></div><div className="raw-fields"><span className="eyebrow">Raw event fields</span>{["field-1", "field-2", "field-3", "field-4", "field-5"].map((field) => <div className="raw-field" key={field}><span>{field}</span><code>{event.fields?.[field] === "" ? "empty" : event.fields?.[field] ?? "not supplied"}</code></div>)}</div></aside>;
 }
 
 function Detail({ label, value }) {
@@ -464,6 +466,13 @@ function OperationsView({ device, capabilities, commandState, userState, onComma
 
   const submitUser = async (event) => {
     event.preventDefault();
+    const validationMessage = validateUserForm(userParams);
+
+    if (validationMessage) {
+      setFormMessage({ tone: "error", text: validationMessage });
+      return;
+    }
+
     setSubmitting("user");
     setFormMessage(null);
     try {
@@ -493,6 +502,22 @@ function OperationsView({ device, capabilities, commandState, userState, onComma
       </div>
     </div>
   );
+}
+
+function validateUserForm(params) {
+  if (!/^\d{8}$/.test(String(params["ref-user-id"] || ""))) {
+    return "Reference user ID must contain exactly 8 digits.";
+  }
+
+  if (!/^\d+$/.test(String(params["user-index"] || ""))) {
+    return "User index is required and must contain digits.";
+  }
+
+  if (!/^[A-Za-z0-9]{1,15}$/.test(String(params["user-id"] || ""))) {
+    return "User ID is required and must be 1 to 15 letters or numbers.";
+  }
+
+  return "";
 }
 
 function FormField({ label, value, placeholder, onChange }) {

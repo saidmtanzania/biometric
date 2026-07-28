@@ -64,7 +64,11 @@ const storedSpecialFunctionNames = Object.freeze({
 	"99": "degrade-mode",
 });
 
+const storedUserEventIds = new Set(["101", "105", "151", "154", "157", "158", "162", "164", "172"]);
+
 function getStoredAttendanceType(row) {
+	if (!storedUserEventIds.has(String(row.event_id))) return row.attendance_type || undefined;
+
 	const specialFunctionCode = row.special_function_code == null ? "" : String(row.special_function_code);
 
 	if (specialFunctionCode !== "0" && storedSpecialFunctionNames[specialFunctionCode]) {
@@ -78,6 +82,7 @@ function getStoredAttendanceType(row) {
 }
 
 function mapEvent(row) {
+	const isUserEvent = storedUserEventIds.has(String(row.event_id));
 	const deviceDate = formatDatabaseDate(row.device_date);
 	const deviceTime = formatDatabaseTime(row.device_time);
 	const [year, month, day] = deviceDate.split("-");
@@ -93,10 +98,10 @@ function mapEvent(row) {
 		date: { day, month, year },
 		time: { hour, minute, second },
 		fields: row.fields || {},
-		userId: row.user_id || undefined,
-		specialFunctionCode: row.special_function_code || undefined,
-		specialFunction: row.special_function || "unknown",
-		credentialFlags: row.credential_flags || [],
+		userId: isUserEvent ? row.user_id || undefined : undefined,
+		specialFunctionCode: isUserEvent ? row.special_function_code || undefined : undefined,
+		specialFunction: isUserEvent ? row.special_function || "unknown" : "not-applicable",
+		credentialFlags: isUserEvent ? row.credential_flags || [] : [],
 		entryExit: row.entry_exit || undefined,
 		attendanceType: getStoredAttendanceType(row),
 		receivedAt: new Date(row.received_at).toISOString(),

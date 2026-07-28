@@ -15,8 +15,13 @@ const specialFunctionActions = Object.freeze({
   "99": "degrade-mode",
 });
 
+const userEventIds = new Set(["101", "105", "151", "154", "157", "158", "162", "164", "172"]);
 const inActions = new Set(["official-work-in", "short-leave-in", "regular-in", "overtime-in", "late-in-allowed"]);
 const outActions = new Set(["official-work-out", "short-leave-out", "regular-out", "overtime-out", "early-out-allowed"]);
+
+export function isUserAttendanceEvent(event) {
+  return userEventIds.has(String(event.eventId ?? ""));
+}
 
 function pad(value) {
   return String(value ?? "").padStart(2, "0");
@@ -41,6 +46,8 @@ export function formatDeviceTimestamp(event, options = {}) {
 }
 
 export function getAttendanceAction(event) {
+  if (!isUserAttendanceEvent(event)) return "not-applicable";
+
   const code = String(event.specialFunctionCode ?? "");
   const specialAction = specialFunctionActions[code];
 
@@ -54,6 +61,8 @@ export function getAttendanceAction(event) {
 
 export function getAttendanceDirection(event) {
   const action = getAttendanceAction(event);
+
+  if (action === "not-applicable") return "unknown";
 
   if (inActions.has(action)) return "in";
   if (outActions.has(action)) return "out";
@@ -185,6 +194,7 @@ export function actionLabel(action) {
     "early-out-allowed": "Early OUT allowed",
     "smart-identification": "Smart identification",
     "degrade-mode": "Degrade mode",
+    "not-applicable": "Not applicable",
     unknown: "Unclassified",
   }[action] || action;
 }

@@ -37,11 +37,20 @@ export function connectRealtime({ device, onMessage, onStatus }) {
     });
   }
 
-  connect();
+  reconnectTimer = window.setTimeout(connect, 0);
 
   return () => {
     closed = true;
     window.clearTimeout(reconnectTimer);
-    socket?.close();
+
+    if (!socket) return;
+    if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CLOSING) {
+      socket.close();
+      return;
+    }
+
+    if (socket.readyState === WebSocket.CONNECTING) {
+      socket.addEventListener("open", () => socket.close(), { once: true });
+    }
   };
 }

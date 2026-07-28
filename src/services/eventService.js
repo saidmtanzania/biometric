@@ -72,6 +72,8 @@ const credentialBitNames = Object.freeze({
 	128: "ble",
 });
 
+const userEventIds = new Set(["101", "105", "151", "154", "157", "158", "162", "164", "172"]);
+
 function getDeviceKey({ deviceType, serialNo }) {
 	return `${deviceType}:${serialNo}`;
 }
@@ -86,6 +88,10 @@ function isIntegerInRange(value, minimum, maximum) {
 
 function getEventDefinition(eventId) {
 	return eventDefinitions[String(eventId)] || { description: "Unknown event", category: "unknown" };
+}
+
+function isUserEvent(eventId) {
+	return userEventIds.has(String(eventId));
 }
 
 function decodeCredentialBits(value) {
@@ -154,7 +160,8 @@ function recordEvent(deviceIdentity, params) {
 	const key = getDeviceKey(deviceIdentity);
 	const eventId = getEventValue(params, "evt_id");
 	const eventDefinition = getEventDefinition(eventId);
-	const specialFunctionCode = getEventValue(params, "field-2");
+	const userEvent = isUserEvent(eventId);
+	const specialFunctionCode = userEvent ? getEventValue(params, "field-2") : undefined;
 	const event = {
 		...deviceIdentity,
 		seqNo: getEventValue(params, "seq-no"),
@@ -176,10 +183,10 @@ function recordEvent(deviceIdentity, params) {
 				.map((field) => [field, params[field]])
 				.filter(([, value]) => value !== undefined),
 		),
-		userId: getEventValue(params, "field-1"),
+		userId: userEvent ? getEventValue(params, "field-1") : undefined,
 		specialFunctionCode,
-		specialFunction: specialFunctionNames[specialFunctionCode] || "unknown",
-		credentialFlags: decodeCredentialBits(getEventValue(params, "field-3")),
+		specialFunction: userEvent ? specialFunctionNames[specialFunctionCode] || "unknown" : "not-applicable",
+		credentialFlags: userEvent ? decodeCredentialBits(getEventValue(params, "field-3")) : [],
 		entryExit: getEventValue(params, "field-4"),
 		attendanceType: classifyAttendance(eventId, params),
 		receivedAt: new Date().toISOString(),
@@ -231,6 +238,7 @@ module.exports = {
 	decodeCredentialBits,
 	eventDefinitions,
 	getEventDefinition,
+	isUserEvent,
 	getAttendanceEvents,
 	getEvents,
 	getStoredAttendanceEvents,
