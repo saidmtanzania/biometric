@@ -384,6 +384,18 @@ function validateUpdateResult(cmdId, result = {}) {
 	return { valid: errors.length === 0, errors };
 }
 
+function normalizeUpdateResult(result = {}) {
+	const params = { ...(result.params || {}) };
+
+	for (const field of ["cred-count-card", "cred-count-finger", "cred-count-palm"]) {
+		if (typeof params[field] === "string") {
+			params[field] = params[field].replace(/^%d(\d+)$/, "$1");
+		}
+	}
+
+	return { ...result, params };
+}
+
 function responseForPath(pathname) {
 	const path = pathname.toLowerCase();
 
@@ -407,6 +419,7 @@ module.exports = {
 	isValidDeviceIdentity,
 	isValidLoginRequest,
 	normalizeEnrollmentParams,
+	normalizeUpdateResult,
 	normalizeUserConfiguration,
 	responseForPath,
 	sendText,

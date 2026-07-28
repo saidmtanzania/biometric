@@ -7,6 +7,7 @@ const {
 	getDeviceIdentity,
 	isValidDeviceIdentity,
 	isValidLoginRequest,
+	normalizeUpdateResult,
 	validateCommandParams,
 	validateUpdateResult,
 	validateUserConfiguration,
@@ -291,12 +292,12 @@ router.all(updateCommandRoutes, async (req, res) => {
 		return sendText(res, 400, responses.commandFailure);
 	}
 
-	const result = {
+	const result = normalizeUpdateResult({
 		...deviceIdentity,
 		cmdId,
 		status,
 		params: { ...req.query, ...req.body },
-	};
+	});
 	const validation = validateUpdateResult(cmdId, result);
 
 	if (!validation.valid) {
