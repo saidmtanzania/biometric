@@ -7,6 +7,7 @@ const {
 	getDeviceIdentity,
 	isValidDeviceIdentity,
 	isValidLoginRequest,
+	validateConfiguration,
 	normalizeUpdateResult,
 	validateCommandParams,
 	validateUpdateResult,
@@ -208,7 +209,8 @@ router.post(["/admin/users", "/admin/configurations"], async (req, res) => {
 		return res.status(400).json({ error: "deviceType and serialNo are required and must identify a valid device." });
 	}
 
-	const validation = validateUserConfiguration(getUserConfigurationParams(req));
+	const configurationParams = getUserConfigurationParams(req);
+	const validation = req.path === "/admin/users" ? validateUserConfiguration(configurationParams) : validateConfiguration(configurationParams);
 
 	if (!validation.valid) {
 		return res.status(400).json({ error: "User configuration failed validation.", errors: validation.errors });
@@ -343,7 +345,7 @@ router.all(updateConfigurationRoutes, async (req, res) => {
 	const configId = req.query["config-id"] ?? req.body["config-id"];
 	const status = req.query.status ?? req.body.status;
 
-	if (String(configId) !== "10" || !/^[01]$/.test(String(status))) {
+	if (!/^(1|10)$/.test(String(configId)) || !/^[01]$/.test(String(status))) {
 		return sendText(res, 400, responses.configurationFailure);
 	}
 
@@ -454,6 +456,23 @@ router.get("/admin/users/:deviceType/:serialNo", async (req, res) => {
 			observedEventOnlyUsers: directory.eventOnlyUsers.length,
 		},
 	});
+});
+
+router.get("/admin/configurations/:deviceType/:serialNo", async (req, res) => {
+	if (!isLocalhost(req)) {
+		return res.status(403).json({ error: "Device configuration state is only available from localhost." });
+	}
+
+	const deviceIdentity = {
+		deviceType: req.params.deviceType,
+		serialNo: req.params.serialNo,
+	};
+
+	if (!isValidDeviceIdentity(deviceIdentity)) {
+		return res.status(400).json({ error: "Invalid deviceType or serialNo." });
+	}
+
+	return res.json(await getConfigurationState(deviceIdentity));
 });
 
 router.get("/admin/devices/:deviceType/:serialNo/capabilities", (req, res) => {

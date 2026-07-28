@@ -30,6 +30,10 @@ const userConfigurationFlags = new Set([
 	"dob-enable",
 ]);
 const userConfigurationFields = new Set(["name", "user-pin", "card1", "card2"]);
+const dateTimeUpdateModes = new Set(["0", "1"]);
+const dateTimeNtpServerTypes = new Set(["0", "1"]);
+const dateTimeNtpServers = new Set(["0", "1", "2"]);
+const dateTimeTimeZones = new Set(Array.from({ length: 75 }, (_, index) => String(index)));
 
 const responses = Object.freeze({
 	loginSuccess: "poll-interval=10 poll-duration=5 poll-count=3 status=1 format=0",
@@ -261,6 +265,107 @@ function validateUserConfiguration(params = {}) {
 	return { valid: errors.length === 0, errors, params: normalized };
 }
 
+function normalizeDateTimeConfiguration(params = {}) {
+	const normalized = { ...params };
+	const aliases = {
+		configId: "config-id",
+		timeZone: "time-zone",
+		updateMode: "update-mode",
+		timeFormat: "time-format",
+		ntpServerType: "ntp-server-type",
+		ntpServer: "ntp-server",
+		userDefinedNtp: "user-defined-ntp",
+	};
+
+	for (const [alias, field] of Object.entries(aliases)) {
+		if (normalized[field] === undefined && normalized[alias] !== undefined) {
+			normalized[field] = normalized[alias];
+		}
+
+		delete normalized[alias];
+	}
+
+	normalized["config-id"] = normalized["config-id"] || "1";
+
+	for (const field of ["year", "month", "date", "hour", "minute", "second", "time-format", "time-zone", "update-mode", "ntp-server-type", "ntp-server"]) {
+		if (normalized[field] !== undefined && normalized[field] !== "") {
+			normalized[field] = String(normalized[field]);
+		}
+	}
+
+	for (const field of ["month", "date", "hour", "minute", "second"]) {
+		if (/^\d$/.test(String(normalized[field] || ""))) {
+			normalized[field] = `0${normalized[field]}`;
+		}
+	}
+
+	return normalized;
+}
+
+function isIntegerInRange(value, minimum, maximum) {
+	return /^\d+$/.test(String(value)) && Number(value) >= minimum && Number(value) <= maximum;
+}
+
+function validateDateTimeConfiguration(params = {}) {
+	const normalized = normalizeDateTimeConfiguration(params);
+	const errors = [];
+
+	if (normalized["config-id"] !== "1") {
+		errors.push("config-id must be 1 for date and time configuration.");
+	}
+
+	for (const [field, minimum, maximum] of [["year", 2000, 2037], ["month", 1, 12], ["date", 1, 31], ["hour", 0, 23], ["minute", 0, 59], ["second", 0, 59]]) {
+		if (normalized[field] !== undefined && normalized[field] !== "" && !isIntegerInRange(normalized[field], minimum, maximum)) {
+			errors.push(`${field} must be between ${minimum} and ${maximum}.`);
+		}
+	}
+
+	if (!dateTimeTimeZones.has(String(normalized["time-zone"] || ""))) {
+		errors.push("time-zone must be a documented universal timezone index from 0 to 74.");
+	}
+
+	if (!dateTimeUpdateModes.has(String(normalized["update-mode"] || ""))) {
+		errors.push("update-mode must be 0 (Auto) or 1 (Manual).");
+	}
+
+	if (normalized["time-format"] !== undefined && normalized["time-format"] !== "" && !/^[01]$/.test(normalized["time-format"])) {
+		errors.push("time-format must be 0 (24 hour) or 1 (12 hour).");
+	}
+
+	if (normalized["update-mode"] === "1") {
+		for (const field of ["year", "month", "date", "hour", "minute", "second"]) {
+			if (!isIntegerInRange(normalized[field], field === "year" ? 2000 : field === "month" || field === "date" ? 1 : 0, field === "year" ? 2037 : field === "month" ? 12 : field === "date" ? 31 : field === "hour" ? 23 : 59)) {
+				errors.push(`${field} is required when update-mode is Manual.`);
+			}
+		}
+	}
+
+	if (normalized["update-mode"] === "0") {
+		if (!dateTimeNtpServerTypes.has(String(normalized["ntp-server-type"] || ""))) {
+			errors.push("ntp-server-type is required when update-mode is Auto.");
+		} else if (normalized["ntp-server-type"] === "0" && !dateTimeNtpServers.has(String(normalized["ntp-server"] || ""))) {
+			errors.push("ntp-server must be 0, 1, or 2 for a predefined NTP server.");
+		} else if (normalized["ntp-server-type"] === "1" && (!normalized["user-defined-ntp"] || String(normalized["user-defined-ntp"]).length > 40 || /[^\x20-\x7E]/.test(String(normalized["user-defined-ntp"])))) {
+			errors.push("user-defined-ntp is required and must be printable ASCII with a maximum of 40 characters.");
+		}
+	}
+
+	if (normalized["user-defined-ntp"] !== undefined && String(normalized["user-defined-ntp"]).length > 40) {
+		errors.push("user-defined-ntp must be no more than 40 characters.");
+	}
+
+	return { valid: errors.length === 0, errors, params: normalized };
+}
+
+function validateConfiguration(params = {}) {
+	const configId = String(params["config-id"] ?? params.configId ?? "10");
+
+	if (configId === "1") return validateDateTimeConfiguration(params);
+	if (configId === "10") return validateUserConfiguration(params);
+
+	return { valid: false, errors: ["Only config-id 1 (date and time) and config-id 10 (user) are currently supported."], params };
+}
+
 function validateCommandParams(cmdId, params = {}) {
 	const commandId = String(cmdId);
 
@@ -419,12 +524,15 @@ module.exports = {
 	isValidDeviceIdentity,
 	isValidLoginRequest,
 	normalizeEnrollmentParams,
+	normalizeDateTimeConfiguration,
 	normalizeUpdateResult,
 	normalizeUserConfiguration,
 	responseForPath,
 	sendText,
 	serializeText,
 	validateCommandParams,
+	validateConfiguration,
+	validateDateTimeConfiguration,
 	validateUpdateResult,
 	validateUserConfiguration,
 };

@@ -64,6 +64,10 @@ export function getUserState(device) {
   return request(`/admin/users/${encodeURIComponent(device.deviceType)}/${encodeURIComponent(device.serialNo)}`);
 }
 
+export function getConfigurationState(device) {
+  return request(`/admin/configurations/${encodeURIComponent(device.deviceType)}/${encodeURIComponent(device.serialNo)}`);
+}
+
 export function queueCommand({ device, cmdId, params }) {
   return request("/admin/commands", {
     method: "POST",
@@ -88,6 +92,17 @@ export function uploadPhoto(file) {
 
 export function queueUserConfiguration({ device, params }) {
   return request("/admin/users", {
+    method: "POST",
+    body: JSON.stringify({
+      deviceType: device.deviceType,
+      serialNo: device.serialNo,
+      params,
+    }),
+  });
+}
+
+export function queueDeviceConfiguration({ device, params }) {
+  return request("/admin/configurations", {
     method: "POST",
     body: JSON.stringify({
       deviceType: device.deviceType,

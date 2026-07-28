@@ -37,6 +37,7 @@ import {
 import {
   getAttendanceEvents,
   getCommandState,
+  getConfigurationState,
   getDeviceEvents,
   getDeviceCapabilities,
   getDevices,
@@ -44,6 +45,7 @@ import {
   getUserState,
   recoverCommand,
   queueCommand,
+  queueDeviceConfiguration,
   queueUserConfiguration,
   uploadPhoto,
 } from "./api/client";
@@ -58,7 +60,7 @@ import {
   isUserAttendanceEvent,
 } from "./api/attendance";
 import { categoryLabels, deviceTypes, enrollmentCredentialTypes, userCommandCatalog } from "./api/eventCatalog";
-import { DeviceCommandForm, UserProfileForm } from "./components/deviceForms";
+import { DateTimeConfigurationForm, DeviceCommandForm, UserProfileForm } from "./components/deviceForms";
 
 const DEVICE_STORAGE_KEY = "biometric-control-room-device";
 
@@ -511,6 +513,30 @@ const userProfileDefaults = {
   "user-group": "0",
 };
 
+function twoDigits(value) {
+  return String(value).padStart(2, "0");
+}
+
+function getDateTimeConfigurationDefaults() {
+  const now = new Date();
+
+  return {
+    "config-id": "1",
+    year: String(now.getFullYear()),
+    month: twoDigits(now.getMonth() + 1),
+    date: twoDigits(now.getDate()),
+    hour: twoDigits(now.getHours()),
+    minute: twoDigits(now.getMinutes()),
+    second: twoDigits(now.getSeconds()),
+    "time-zone": "",
+    "time-format": "0",
+    "update-mode": "1",
+    "ntp-server-type": "0",
+    "ntp-server": "1",
+    "user-defined-ntp": "",
+  };
+}
+
 function formatKnownUserDate(value) {
   return value ? new Date(value).toLocaleString() : "Not seen";
 }
@@ -651,14 +677,23 @@ function ProfileResult({ operation }) {
   return <section className={`profile-result profile-result--${operation.state}`}><div><span className="eyebrow">Last user profile acknowledgement</span><strong>config-id {operation.configId} · {operation.state}</strong><small>User {operation.params?.["user-id"] || "--"} · operation #{operation.id} · device status {operation.result?.status ?? "--"}</small></div><details><summary>Raw acknowledgement</summary><pre>{JSON.stringify(operation.result || {}, null, 2)}</pre></details></section>;
 }
 
-function OperationsView({ device, devices, capabilities, commandState, userState, onCommandQueued, onConfigurationQueued, actionError }) {
+function ConfigurationResult({ operation }) {
+  return <div className={`profile-result profile-result--${operation.state}`}><div><span className="eyebrow">Last date/time acknowledgement</span><strong>config-id {operation.configId} · {operation.state}</strong><small>Operation #{operation.id} · device status {operation.result?.status ?? "--"}</small></div><details><summary>Raw acknowledgement</summary><pre>{JSON.stringify(operation.result || {}, null, 2)}</pre></details></div>;
+}
+
+function OperationsView({ device, devices, capabilities, commandState, configurationState, onCommandQueued, onConfigurationQueued, actionError }) {
   const [commandId, setCommandId] = useState("18");
   const [commandParams, setCommandParams] = useState({});
   const [advancedCommandParams, setAdvancedCommandParams] = useState("");
   const [confirmCommand, setConfirmCommand] = useState(false);
   const [userParams, setUserParams] = useState(userProfileDefaults);
+  const [dateTimeParams, setDateTimeParams] = useState(getDateTimeConfigurationDefaults);
   const [submitting, setSubmitting] = useState("");
   const [formMessage, setFormMessage] = useState(null);
+
+  useEffect(() => {
+    setDateTimeParams(getDateTimeConfigurationDefaults());
+  }, [device.deviceType, device.serialNo]);
 
   const queueOperationCommand = async (nextCommandId, params) => {
     setSubmitting("command");
@@ -697,7 +732,33 @@ function OperationsView({ device, devices, capabilities, commandState, userState
     }
   };
 
+  const submitDateTime = async (params) => {
+    const validationMessage = validateDateTimeForm(params);
+
+    if (validationMessage) {
+      setFormMessage({ tone: "error", text: validationMessage });
+      return;
+    }
+
+    setSubmitting("date-time");
+    setFormMessage(null);
+    try {
+      const excludedFields = params["update-mode"] === "0"
+        ? ["year", "month", "date", "hour", "minute", "second"]
+        : ["ntp-server-type", "ntp-server", "user-defined-ntp"];
+      const submissionParams = { ...Object.fromEntries(Object.entries(params).filter(([key, value]) => value !== "" && !excludedFields.includes(key))), "config-id": "1" };
+      await queueDeviceConfiguration({ device, params: submissionParams });
+      setFormMessage({ tone: "success", text: "Date and time configuration added to the queue." });
+      onConfigurationQueued();
+    } catch (error) {
+      setFormMessage({ tone: "error", text: error.message });
+    } finally {
+      setSubmitting("");
+    }
+  };
+
   const lastEnrollment = commandState?.lastEnrollment || null;
+  const lastDateTimeConfiguration = configurationState?.lastCompleted?.configId === "1" ? configurationState.lastCompleted : null;
   const deviceRecord = devices.find((knownDevice) => knownDevice.deviceType === device.deviceType && knownDevice.serialNo === device.serialNo);
   const lastDeviceSeenAt = deviceRecord?.lastSeenAt ? Date.parse(deviceRecord.lastSeenAt) : 0;
   const deviceRequestAge = lastDeviceSeenAt ? Date.now() - lastDeviceSeenAt : Number.POSITIVE_INFINITY;
@@ -734,11 +795,12 @@ function OperationsView({ device, devices, capabilities, commandState, userState
       {devicePollingStale && <div className="notice notice--info device-poll-warning"><WifiOff size={16} /><span>{commandState.inFlight ? `Command #${commandState.inFlight.cmdId} is in flight and awaiting acknowledgement. ` : `${commandState.queued} command${commandState.queued === 1 ? " is" : "s are"} waiting locally. `}The device last contacted the server {deviceRecord?.lastSeenAt ? `at ${formatKnownUserDate(deviceRecord.lastSeenAt)}` : "without a recorded poll"} via {deviceRecord?.lastRequestType || "unknown request"}; it must resume <code>/poll</code> requests before command processing can continue.</span>{commandState.inFlight && <button className="button button--compact" type="button" onClick={releaseStuckCommand} disabled={submitting === "recover"}>{submitting === "recover" ? "Releasing..." : "Release stuck command"}</button>}</div>}
       <div className="operation-grid">
         <QueueStatus title="Command queue" icon={Command} state={commandState} type="command" />
-        <QueueStatus title="User configuration" icon={Users} state={userState} type="configuration" />
+        <QueueStatus title="Configuration queue" icon={Settings2} state={configurationState} type="configuration" />
       </div>
       <div className="forms-grid">
         <DeviceCommandForm commandId={commandId} params={commandParams} advancedParams={advancedCommandParams} confirm={confirmCommand} submitting={submitting === "command"} onCommandChange={(nextCommandId, nextParams) => { setCommandId(nextCommandId); setCommandParams(nextParams); }} onParamsChange={setCommandParams} onAdvancedParamsChange={setAdvancedCommandParams} onConfirmChange={setConfirmCommand} onSubmit={queueOperationCommand} onMessage={setFormMessage} onPhotoUpload={uploadPhoto} eyebrow="Command pipeline" title="Send a device command" actionLabel="Queue command" result={lastEnrollment ? <EnrollmentResult operation={lastEnrollment} onLoadRetry={lastEnrollment.state === "failed" ? loadFailedEnrollment : undefined} /> : null} />
         <UserProfileForm params={userParams} onChange={setUserParams} onSubmit={submitUser} submitting={submitting === "user"} icon={UserRound} eyebrow="User registry" title="Queue a user profile" description="Profile fields map to COSEC config-id 10. Biometric templates are enrolled separately with command 1; additional documented fields can be supplied through the command form." />
+        <DateTimeConfigurationForm params={dateTimeParams} onChange={setDateTimeParams} onSubmit={submitDateTime} submitting={submitting === "date-time"} result={lastDateTimeConfiguration ? <ConfigurationResult operation={lastDateTimeConfiguration} /> : null} description="Manual mode sends local date/time. Automatic mode uses the selected NTP server. The timezone is a Matrix universal timezone index." className="date-time-configuration-panel" />
       </div>
     </div>
   );
@@ -768,6 +830,42 @@ function validateUserForm(params) {
   return "";
 }
 
+function validateDateTimeForm(params) {
+  if (!/^[0-9]+$/.test(String(params["time-zone"] || "")) || Number(params["time-zone"]) > 74) {
+    return "Select the timezone configured for the device.";
+  }
+
+  if (!/^[01]$/.test(String(params["update-mode"] || ""))) {
+    return "Select automatic or manual time update mode.";
+  }
+
+  if (params["update-mode"] === "1") {
+    const ranges = [["year", 2000, 2037], ["month", 1, 12], ["date", 1, 31], ["hour", 0, 23], ["minute", 0, 59], ["second", 0, 59]];
+
+    for (const [field, minimum, maximum] of ranges) {
+      if (!/^\d+$/.test(String(params[field] || "")) || Number(params[field]) < minimum || Number(params[field]) > maximum) {
+        return `${field} must be between ${minimum} and ${maximum}.`;
+      }
+    }
+  }
+
+  if (params["update-mode"] === "0") {
+    if (!/^[01]$/.test(String(params["ntp-server-type"] || ""))) {
+      return "Select an NTP server type for automatic mode.";
+    }
+
+    if (params["ntp-server-type"] === "0" && !/^[012]$/.test(String(params["ntp-server"] || ""))) {
+      return "Select a predefined NTP server.";
+    }
+
+    if (params["ntp-server-type"] === "1" && (!String(params["user-defined-ntp"] || "").trim() || String(params["user-defined-ntp"]).length > 40)) {
+      return "Enter a user-defined NTP server up to 40 characters.";
+    }
+  }
+
+  return "";
+}
+
 function EnrollmentResult({ operation, onLoadRetry }) {
   const credentialType = enrollmentCredentialTypes.find((type) => type.value === operation.params?.["cred-type"]);
   const countField = credentialType?.field;
@@ -789,7 +887,7 @@ export default function App() {
   const [draftDevice, setDraftDevice] = useState(device);
   const [activeTab, setActiveTab] = useState("overview");
   const [eventPage, setEventPage] = useState(1);
-  const [payload, setPayload] = useState({ events: [], eventPagination: initialEventPagination, attendanceEvents: [], commandState: null, userState: null, devices: [], capabilities: null, systemStatus: null });
+  const [payload, setPayload] = useState({ events: [], eventPagination: initialEventPagination, attendanceEvents: [], commandState: null, userState: null, configurationState: null, devices: [], capabilities: null, systemStatus: null });
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -800,16 +898,17 @@ export default function App() {
   const sync = useCallback(async (showLoader = false) => {
     if (showLoader) setSyncing(true);
     try {
-      const [eventResponse, attendanceResponse, commandResponse, userResponse, devicesResponse, capabilitiesResponse, systemStatus] = await Promise.all([
+      const [eventResponse, attendanceResponse, commandResponse, userResponse, configurationResponse, devicesResponse, capabilitiesResponse, systemStatus] = await Promise.all([
         getDeviceEvents(device, { page: eventPage, limit: EVENT_PAGE_SIZE }),
         getAttendanceEvents(device),
         getCommandState(device),
         getUserState(device),
+        getConfigurationState(device),
         getDevices(),
         getDeviceCapabilities(device),
         getSystemStatus(),
       ]);
-      setPayload({ events: eventResponse.events || [], eventPagination: eventResponse.pagination || initialEventPagination, attendanceEvents: attendanceResponse.events || [], commandState: commandResponse, userState: userResponse, devices: devicesResponse.devices || [], capabilities: capabilitiesResponse, systemStatus });
+      setPayload({ events: eventResponse.events || [], eventPagination: eventResponse.pagination || initialEventPagination, attendanceEvents: attendanceResponse.events || [], commandState: commandResponse, userState: userResponse, configurationState: configurationResponse, devices: devicesResponse.devices || [], capabilities: capabilitiesResponse, systemStatus });
       setConnected(true);
       setError("");
       setLastUpdated(new Date());
@@ -860,7 +959,7 @@ export default function App() {
     }
 
     if (message.type === "configuration.updated" && data.state) {
-      setPayload((current) => ({ ...current, userState: data.state }));
+      setPayload((current) => ({ ...current, userState: current.userState ? { ...current.userState, ...data.state } : data.state, configurationState: data.state }));
       setLastUpdated(new Date(message.at || Date.now()));
     }
   }, [device]);
@@ -889,7 +988,7 @@ export default function App() {
     const nextDevice = { deviceType: draftDevice.deviceType, serialNo };
     localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify(nextDevice));
     setEventPage(1);
-    setPayload({ events: [], eventPagination: initialEventPagination, attendanceEvents: [], commandState: null, userState: null, devices: [], capabilities: null, systemStatus: null });
+    setPayload({ events: [], eventPagination: initialEventPagination, attendanceEvents: [], commandState: null, userState: null, configurationState: null, devices: [], capabilities: null, systemStatus: null });
     setLoading(true);
     setDevice(nextDevice);
   };
@@ -904,7 +1003,7 @@ export default function App() {
         {activeTab === "overview" && <Overview records={records} events={payload.events} loading={loading} onGoToEvents={() => setActiveTab("events")} />}
         {activeTab === "events" && <EventsView device={device} events={payload.events} eventPagination={payload.eventPagination} loading={loading || syncing} onPageChange={setEventPage} />}
         {activeTab === "users" && <UsersView device={device} capabilities={payload.capabilities} userState={payload.userState} commandState={payload.commandState} onCommandQueued={() => sync(true)} onConfigurationQueued={() => sync(true)} actionError={error} />}
-        {activeTab === "operations" && <OperationsView device={device} devices={payload.devices} capabilities={payload.capabilities} commandState={payload.commandState} userState={payload.userState} onCommandQueued={() => sync(true)} onConfigurationQueued={() => sync(true)} actionError={error} />}
+        {activeTab === "operations" && <OperationsView device={device} devices={payload.devices} capabilities={payload.capabilities} commandState={payload.commandState} configurationState={payload.configurationState} onCommandQueued={() => sync(true)} onConfigurationQueued={() => sync(true)} actionError={error} />}
       </main>
       <footer className="app-footer"><span><span className="footer-dot" /> Local control plane</span><span>Auto-refresh every 10s</span><span>Device time is authoritative</span></footer>
     </div>

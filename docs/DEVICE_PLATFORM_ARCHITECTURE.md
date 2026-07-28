@@ -45,8 +45,8 @@ The guide documents these endpoint groups. The deployed device also uses `/matri
 | `/poll` | Device -> server | Advertise queued command/configuration work and device connectivity | Implemented |
 | `/getcmd` | Device -> server | Claim the next command for the device | Implemented |
 | `/updatecmd` | Device -> server | Acknowledge command success/failure | Implemented; validation is strongest for command `1` only |
-| `/getconfig` | Device -> server | Claim the next device configuration | Implemented only for user configuration `config-id=10` |
-| `/updateconfig` | Device -> server | Acknowledge configuration success/failure | Implemented only for `config-id=10` |
+| `/getconfig` | Device -> server | Claim the next device configuration | Implemented for date/time `config-id=1` and user configuration `config-id=10` |
+| `/updateconfig` | Device -> server | Acknowledge configuration success/failure | Implemented for `config-id=1` and `config-id=10` |
 | `/setevent` | Device -> server | Push user, door, system, enrollment, and configuration events | Implemented for text payloads |
 
 The guide permits plain HTTP or HTTPS, query/form arguments, and text or XML responses. The current server accepts JSON and URL-encoded forms through Express, but it only emits the documented text response format and does not verify the `Authorization` header seen in the device logs.
@@ -100,7 +100,7 @@ The COSEC configuration table defines configuration IDs `1` through `11`:
 | `10` | User configuration |
 | `11` | FTP server |
 
-The current implementation only queues and acknowledges `config-id=10`. Configuration must become a versioned job with a schema per configuration type, a device capability check, and an acknowledgement state.
+The current implementation queues and acknowledges date/time `config-id=1` and user `config-id=10`. Date/time configuration supports manual local clock values, automatic predefined or user-defined NTP synchronization, and the guide's universal timezone index. Configuration must become a versioned job with a schema per configuration type, a device capability check, and an acknowledgement state.
 
 ### Event capabilities
 
@@ -134,7 +134,7 @@ The current Express server has the correct first-protocol shape, but it is still
 - Admin routes are localhost-only and have no application authentication or roles.
 - The server does not verify device credentials or authorization headers.
 - Only COSEC text responses are implemented; XML negotiation is not implemented.
-- Only user configuration `config-id=10` is supported by the configuration queue.
+- Date/time `config-id=1` and user configuration `config-id=10` are supported by the configuration queue; the other catalogued configuration IDs remain pending.
 - The command queue accepts IDs broadly, but command-specific schemas are implemented mainly for enrollment.
 - Online/offline state is not persisted even though the device's login/poll cadence provides the signal.
 - The frontend currently selects a device manually because there is no registry or discovery endpoint.
