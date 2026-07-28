@@ -1423,6 +1423,12 @@ input::placeholder {
   border-color: rgba(196, 232, 121, 0.2);
 }
 
+.notice--info {
+  color: var(--amber);
+  background: var(--amber-soft);
+  border-color: rgba(230, 182, 107, 0.2);
+}
+
 .notice span,
 .global-error span {
   flex: 1;
