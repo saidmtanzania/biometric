@@ -268,3 +268,28 @@ Do not add more vendor-specific routes to `src/routes/index.js`. The next implem
 5. Add connector contract tests before implementing a second vendor.
 
 This preserves the working device integration while creating the boundary needed for the larger fleet-management application.
+
+## Realtime control-room channel
+
+The device protocol remains HTTP(S) because that is what COSEC devices support. The browser control room uses a separate WebSocket channel at `/ws` for live synchronization.
+
+The browser sends a device subscription:
+
+```json
+{
+	"type": "subscribe",
+	"device": {
+		"deviceType": "7",
+		"serialNo": "64694e36b7e7"
+	}
+}
+```
+
+The server publishes device-scoped messages for:
+
+- `device.updated` when a device logs in, polls, or calls another device API.
+- `event.created` when an event is accepted and persisted.
+- `command.updated` when a command is queued, claimed, or acknowledged.
+- `configuration.updated` when a configuration job is queued, claimed, or acknowledged.
+
+The frontend performs one REST snapshot on startup and after reconnect, then merges these messages into the selected-device state. The periodic browser polling loop has been removed. Vite proxies `/ws` to the backend during development.
