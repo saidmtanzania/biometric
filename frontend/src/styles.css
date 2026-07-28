@@ -1567,6 +1567,10 @@ input::placeholder {
   margin-bottom: 18px;
 }
 
+.user-count-request-panel {
+  margin-bottom: 12px;
+}
+
 .profile-result {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
