@@ -7,12 +7,14 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Circle,
   Clock3,
   Coffee,
   Command,
   Database,
+  Download,
   Filter,
   Fingerprint,
   LogIn,
@@ -59,6 +61,14 @@ const DEVICE_STORAGE_KEY = "biometric-control-room-device";
 const defaultDevice = {
   deviceType: "7",
   serialNo: "64694e36b7e7",
+};
+
+const EVENT_PAGE_SIZE = 15;
+const initialEventPagination = {
+  page: 1,
+  pageSize: EVENT_PAGE_SIZE,
+  total: 0,
+  totalPages: 1,
 };
 
 const tabs = [
@@ -386,11 +396,14 @@ function DirectionFilter({ value, onChange }) {
   );
 }
 
-function EventsView({ events, loading }) {
+function EventsView({ device, events, eventPagination, loading, onPageChange }) {
   const [category, setCategory] = useState("all");
   const [direction, setDirection] = useState("all");
   const [query, setQuery] = useState("");
   const [selectedEvent, setSelectedEvent] = useState(null);
+  const currentPage = eventPagination?.page || 1;
+  const totalPages = eventPagination?.totalPages || 1;
+  const totalEvents = eventPagination?.total ?? events.length;
 
   const filteredEvents = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -398,17 +411,25 @@ function EventsView({ events, loading }) {
       .sort((left, right) => eventTimestampValue(right) - eventTimestampValue(left))
       .filter((event) => category === "all" || event.eventCategory === category)
       .filter((event) => direction === "all" || (direction === "in" ? getAttendanceDirection(event) === "in" : getAttendanceDirection(event) === "out"))
-      .filter((event) => !normalizedQuery || [event.eventId, event.eventDescription, event.userId, event.specialFunction, event.seqNo, ...(event.credentialFlags || [])].some((value) => String(value ?? "").toLowerCase().includes(normalizedQuery)))
-      .slice(0, 250);
+        .filter((event) => !normalizedQuery || [event.eventId, event.eventDescription, event.userId, event.specialFunction, event.seqNo, ...(event.credentialFlags || [])].some((value) => String(value ?? "").toLowerCase().includes(normalizedQuery)));
   }, [category, direction, events, query]);
 
   useEffect(() => {
     if (selectedEvent && !events.includes(selectedEvent)) setSelectedEvent(null);
   }, [events, selectedEvent]);
 
+  function exportLogs() {
+    const link = document.createElement("a");
+    link.href = `/admin/events/${encodeURIComponent(device.deviceType)}/${encodeURIComponent(device.serialNo)}/export`;
+    link.download = `events-${device.deviceType}-${device.serialNo}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
   return (
     <div className="view-stack">
-      <SectionHeading eyebrow="Event telemetry" title="Everything the controller reports" detail={`${events.length} received events · newest first`} action={<span className="live-badge"><span /> Live polling</span>} />
+      <SectionHeading eyebrow="Event telemetry" title="Everything the controller reports" detail={`${totalEvents} stored events · page ${currentPage} of ${totalPages}`} action={<div className="event-heading-actions"><span className="live-badge"><span /> Live polling</span><button className="button button--compact" type="button" onClick={exportLogs} title="Download all stored event logs"><Download size={14} /> Export logs</button></div>} />
       <section className="panel event-panel">
         <div className="filter-bar">
           <label className="search-box"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search user, event, sequence..." /></label>
@@ -423,6 +444,14 @@ function EventsView({ events, loading }) {
             </tbody></table> : <EmptyState icon={Search} title="No matching events" detail="Try widening the filters or wait for another device signal." />}
           </div>
           <EventInspector event={selectedEvent} />
+        </div>
+        <div className="event-pagination">
+          <span className="event-pagination__summary">{filteredEvents.length} shown on this page · {totalEvents} total</span>
+          <div className="event-pagination__controls">
+            <button className="icon-button" type="button" onClick={() => onPageChange(currentPage - 1)} disabled={loading || currentPage <= 1} aria-label="Previous event page" title="Previous event page"><ChevronLeft size={15} /></button>
+            <span className="event-pagination__page">Page {currentPage} / {totalPages}</span>
+            <button className="icon-button" type="button" onClick={() => onPageChange(currentPage + 1)} disabled={loading || currentPage >= totalPages} aria-label="Next event page" title="Next event page"><ChevronRight size={15} /></button>
+          </div>
         </div>
       </section>
     </div>
@@ -626,7 +655,8 @@ export default function App() {
   const [device, setDevice] = useState(readStoredDevice);
   const [draftDevice, setDraftDevice] = useState(device);
   const [activeTab, setActiveTab] = useState("overview");
-  const [payload, setPayload] = useState({ events: [], attendanceEvents: [], commandState: null, userState: null, devices: [], capabilities: null, systemStatus: null });
+  const [eventPage, setEventPage] = useState(1);
+  const [payload, setPayload] = useState({ events: [], eventPagination: initialEventPagination, attendanceEvents: [], commandState: null, userState: null, devices: [], capabilities: null, systemStatus: null });
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -638,7 +668,7 @@ export default function App() {
     if (showLoader) setSyncing(true);
     try {
       const [eventResponse, attendanceResponse, commandResponse, userResponse, devicesResponse, capabilitiesResponse, systemStatus] = await Promise.all([
-        getDeviceEvents(device),
+        getDeviceEvents(device, { page: eventPage, limit: EVENT_PAGE_SIZE }),
         getAttendanceEvents(device),
         getCommandState(device),
         getUserState(device),
@@ -646,7 +676,7 @@ export default function App() {
         getDeviceCapabilities(device),
         getSystemStatus(),
       ]);
-      setPayload({ events: eventResponse.events || [], attendanceEvents: attendanceResponse.events || [], commandState: commandResponse, userState: userResponse, devices: devicesResponse.devices || [], capabilities: capabilitiesResponse, systemStatus });
+      setPayload({ events: eventResponse.events || [], eventPagination: eventResponse.pagination || initialEventPagination, attendanceEvents: attendanceResponse.events || [], commandState: commandResponse, userState: userResponse, devices: devicesResponse.devices || [], capabilities: capabilitiesResponse, systemStatus });
       setConnected(true);
       setError("");
       setLastUpdated(new Date());
@@ -657,7 +687,7 @@ export default function App() {
       setLoading(false);
       setSyncing(false);
     }
-  }, [device]);
+  }, [device, eventPage]);
 
   const handleRealtimeMessage = useCallback((message) => {
     if (message.device && (message.device.deviceType !== device.deviceType || message.device.serialNo !== device.serialNo)) {
@@ -669,11 +699,17 @@ export default function App() {
     if (message.type === "event.created" && data.event) {
       const event = data.event;
 
-      setPayload((current) => ({
-        ...current,
-        events: mergeEvent(current.events, event),
-        attendanceEvents: event.attendanceType ? mergeEvent(current.attendanceEvents, event) : current.attendanceEvents,
-      }));
+      setPayload((current) => {
+        const alreadyKnown = current.events.some((currentEvent) => eventKey(currentEvent) === eventKey(event));
+        const total = alreadyKnown ? current.eventPagination.total : current.eventPagination.total + 1;
+
+        return {
+          ...current,
+          events: eventPage === 1 ? mergeEvent(current.events, event).slice(0, EVENT_PAGE_SIZE) : current.events,
+          eventPagination: { ...current.eventPagination, total, totalPages: Math.max(1, Math.ceil(total / current.eventPagination.pageSize)) },
+          attendanceEvents: event.attendanceType ? mergeEvent(current.attendanceEvents, event) : current.attendanceEvents,
+        };
+      });
       setConnected(true);
       setError("");
       setLastUpdated(new Date(message.at || Date.now()));
@@ -718,7 +754,8 @@ export default function App() {
     }
     const nextDevice = { deviceType: draftDevice.deviceType, serialNo };
     localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify(nextDevice));
-    setPayload({ events: [], attendanceEvents: [], commandState: null, userState: null, devices: [], capabilities: null, systemStatus: null });
+    setEventPage(1);
+    setPayload({ events: [], eventPagination: initialEventPagination, attendanceEvents: [], commandState: null, userState: null, devices: [], capabilities: null, systemStatus: null });
     setLoading(true);
     setDevice(nextDevice);
   };
@@ -730,7 +767,7 @@ export default function App() {
       <main className="main-content">
         {error && <div className="global-error"><WifiOff size={16} /><span>{error}</span><button type="button" onClick={() => sync(true)}><RefreshCw size={14} /> Retry</button></div>}
         {activeTab === "overview" && <Overview records={records} events={payload.events} loading={loading} onGoToEvents={() => setActiveTab("events")} />}
-        {activeTab === "events" && <EventsView events={payload.events} loading={loading} />}
+        {activeTab === "events" && <EventsView device={device} events={payload.events} eventPagination={payload.eventPagination} loading={loading || syncing} onPageChange={setEventPage} />}
         {activeTab === "operations" && <OperationsView device={device} capabilities={payload.capabilities} commandState={payload.commandState} userState={payload.userState} onCommandQueued={() => sync(true)} onConfigurationQueued={() => sync(true)} actionError={error} />}
       </main>
       <footer className="app-footer"><span><span className="footer-dot" /> Local control plane</span><span>Auto-refresh every 10s</span><span>Device time is authoritative</span></footer>

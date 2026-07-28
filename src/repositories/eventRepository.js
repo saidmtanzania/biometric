@@ -156,6 +156,52 @@ async function insertEvent(deviceIdentity, event, rawPayload) {
 	return mapEvent(stored.rows[0]);
 }
 
+async function getEventPage(deviceIdentity, page = 1, pageSize = 50) {
+	const result = await Promise.all([
+		query(
+			`SELECT COUNT(*)::integer AS total
+			 FROM access_events
+			 JOIN devices ON devices.id = access_events.device_id
+			 WHERE devices.device_type = $1 AND devices.serial_no = $2`,
+			[deviceIdentity.deviceType, deviceIdentity.serialNo],
+		),
+		query(
+			`SELECT access_events.*, devices.device_type, devices.serial_no
+			 FROM access_events
+			 JOIN devices ON devices.id = access_events.device_id
+			 WHERE devices.device_type = $1
+			   AND devices.serial_no = $2
+			 ORDER BY access_events.device_timestamp DESC, access_events.id DESC
+			 LIMIT $3 OFFSET $4`,
+			[deviceIdentity.deviceType, deviceIdentity.serialNo, pageSize, (page - 1) * pageSize],
+		),
+	]);
+	const total = result[0].rows[0].total;
+
+	return {
+		events: result[1].rows.map(mapEvent),
+		pagination: {
+			page,
+			pageSize,
+			total,
+			totalPages: Math.max(1, Math.ceil(total / pageSize)),
+		},
+	};
+}
+
+async function getAllEvents(deviceIdentity) {
+	const result = await query(
+		`SELECT access_events.*, devices.device_type, devices.serial_no
+		 FROM access_events
+		 JOIN devices ON devices.id = access_events.device_id
+		 WHERE devices.device_type = $1 AND devices.serial_no = $2
+		 ORDER BY access_events.device_timestamp DESC, access_events.id DESC`,
+		[deviceIdentity.deviceType, deviceIdentity.serialNo],
+	);
+
+	return result.rows.map(mapEvent);
+}
+
 async function getEvents(deviceIdentity, attendanceOnly = false) {
 	const result = await query(
 		`SELECT access_events.*, devices.device_type, devices.serial_no
@@ -177,6 +223,8 @@ module.exports = {
 	formatDatabaseTime,
 	getStoredAttendanceType,
 	getDedupeKey,
+	getAllEvents,
+	getEventPage,
 	getEvents,
 	insertEvent,
 	mapEvent,

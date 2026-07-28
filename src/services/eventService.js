@@ -225,6 +225,94 @@ async function getStoredEvents(deviceIdentity) {
 	return eventRepository.getEvents(deviceIdentity);
 }
 
+function sortEvents(events) {
+	return [...events].sort((left, right) => {
+		const rightTimestamp = `${right.date?.year}-${right.date?.month}-${right.date?.day} ${right.time?.hour}:${right.time?.minute}:${right.time?.second}`;
+		const leftTimestamp = `${left.date?.year}-${left.date?.month}-${left.date?.day} ${left.time?.hour}:${left.time?.minute}:${left.time?.second}`;
+		return rightTimestamp.localeCompare(leftTimestamp) || String(right.seqNo).localeCompare(String(left.seqNo), undefined, { numeric: true });
+	});
+}
+
+async function getStoredEventPage(deviceIdentity, page = 1, pageSize = 50) {
+	if (isDatabaseConfigured()) {
+		return eventRepository.getEventPage(deviceIdentity, page, pageSize);
+	}
+
+	const events = sortEvents(getEvents(deviceIdentity));
+	const total = events.length;
+
+	return {
+		events: events.slice((page - 1) * pageSize, page * pageSize),
+		pagination: {
+			page,
+			pageSize,
+			total,
+			totalPages: Math.max(1, Math.ceil(total / pageSize)),
+		},
+	};
+}
+
+async function getStoredEventsForExport(deviceIdentity) {
+	if (!isDatabaseConfigured()) {
+		return sortEvents(getEvents(deviceIdentity));
+	}
+
+	return eventRepository.getAllEvents(deviceIdentity);
+}
+
+function csvCell(value) {
+	const text = String(value ?? "");
+	const safeText = /^[=+\-@]/.test(text) ? `'${text}` : text;
+	return `"${safeText.replace(/"/g, '""')}"`;
+}
+
+function serializeEventsCsv(events) {
+	const headers = [
+		"device_type",
+		"serial_no",
+		"sequence",
+		"event_id",
+		"event_description",
+		"event_category",
+		"user_id",
+		"device_date",
+		"device_time",
+		"attendance_type",
+		"special_function",
+		"credential_flags",
+		"entry_exit",
+		"received_at",
+		"field_1",
+		"field_2",
+		"field_3",
+		"field_4",
+		"field_5",
+	];
+	const rows = events.map((event) => [
+		event.deviceType,
+		event.serialNo,
+		event.seqNo,
+		event.eventId,
+		event.eventDescription,
+		event.eventCategory,
+		event.userId,
+		`${event.date?.year}-${event.date?.month}-${event.date?.day}`,
+		`${event.time?.hour}:${event.time?.minute}:${event.time?.second}`,
+		event.attendanceType,
+		event.specialFunction,
+		(event.credentialFlags || []).join(" + "),
+		event.entryExit,
+		event.receivedAt,
+		event.fields?.["field-1"],
+		event.fields?.["field-2"],
+		event.fields?.["field-3"],
+		event.fields?.["field-4"],
+		event.fields?.["field-5"],
+	].map(csvCell).join(","));
+
+	return `\uFEFF${headers.map(csvCell).join(",")}\r\n${rows.join("\r\n")}\r\n`;
+}
+
 async function getStoredAttendanceEvents(deviceIdentity) {
 	if (!isDatabaseConfigured()) {
 		return getAttendanceEvents(deviceIdentity);
@@ -241,9 +329,12 @@ module.exports = {
 	isUserEvent,
 	getAttendanceEvents,
 	getEvents,
+	getStoredEventPage,
+	getStoredEventsForExport,
 	getStoredAttendanceEvents,
 	getStoredEvents,
 	persistEvent,
 	recordEvent,
+	serializeEventsCsv,
 	validateEvent,
 };

@@ -28,7 +28,7 @@ const {
 	queueConfiguration,
 	takeNextConfiguration,
 } = require("../services/configurationQueueService");
-const { getAttendanceEvents, getEvents, getStoredAttendanceEvents, getStoredEvents, persistEvent, recordEvent, validateEvent } = require("../services/eventService");
+const { getStoredAttendanceEvents, getStoredEventPage, getStoredEventsForExport, persistEvent, recordEvent, serializeEventsCsv, validateEvent } = require("../services/eventService");
 const { listConnectors, resolveConnector } = require("../connectors");
 const { getDevices, registerDevice } = require("../services/deviceRegistryService");
 const { publishRealtime } = require("../realtime/webSocketHub");
@@ -387,6 +387,26 @@ router.get("/admin/devices/:deviceType/:serialNo/capabilities", (req, res) => {
 	});
 });
 
+router.get("/admin/events/:deviceType/:serialNo/export", async (req, res) => {
+	if (!isLocalhost(req)) {
+		return res.status(403).json({ error: "Event export is only available from localhost." });
+	}
+
+	const deviceIdentity = { deviceType: req.params.deviceType, serialNo: req.params.serialNo };
+
+	if (!isValidDeviceIdentity(deviceIdentity)) {
+		return res.status(400).json({ error: "Invalid deviceType or serialNo." });
+	}
+
+	const filename = `events-${deviceIdentity.deviceType}-${deviceIdentity.serialNo}.csv`;
+	res.set({
+		"Content-Disposition": `attachment; filename="${filename}"`,
+		"Content-Type": "text/csv; charset=utf-8",
+	});
+
+	return res.send(serializeEventsCsv(await getStoredEventsForExport(deviceIdentity)));
+});
+
 router.get("/admin/events/:deviceType/:serialNo", async (req, res) => {
 	if (!isLocalhost(req)) {
 		return res.status(403).json({ error: "Event tracking is only available from localhost." });
@@ -398,9 +418,16 @@ router.get("/admin/events/:deviceType/:serialNo", async (req, res) => {
 		return res.status(400).json({ error: "Invalid deviceType or serialNo." });
 	}
 
+	const page = Number(req.query.page || 1);
+	const pageSize = Number(req.query.limit || 50);
+
+	if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+		return res.status(400).json({ error: "page must be a positive integer and limit must be between 1 and 100." });
+	}
+
 	return res.json({
 		...deviceIdentity,
-		events: await getStoredEvents(deviceIdentity),
+		...(await getStoredEventPage(deviceIdentity, page, pageSize)),
 	});
 });
 

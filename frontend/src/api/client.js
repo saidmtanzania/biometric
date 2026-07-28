@@ -27,8 +27,9 @@ async function request(path, options = {}) {
   return payload;
 }
 
-export function getDeviceEvents(device) {
-  return request(`/admin/events/${encodeURIComponent(device.deviceType)}/${encodeURIComponent(device.serialNo)}`);
+export function getDeviceEvents(device, { page = 1, limit = 50 } = {}) {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+  return request(`/admin/events/${encodeURIComponent(device.deviceType)}/${encodeURIComponent(device.serialNo)}?${params}`);
 }
 
 export function getDevices() {
