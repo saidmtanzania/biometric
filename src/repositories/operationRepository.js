@@ -47,8 +47,8 @@ async function queueOperation(deviceIdentity, command) {
 	const device = await ensureDeviceRecord(deviceIdentity);
 	const params = command.params || {};
 	const insert = await query(
-		`INSERT INTO device_operations (device_id, operation_key, protocol_command_id, params)
-		 VALUES ($1, $2, $3, $4::jsonb)
+		`INSERT INTO device_operations (device_id, operation_key, protocol_command_id, params, params_hash)
+			 VALUES ($1, $2, $3, $4::jsonb, md5($4::jsonb::text))
 		 ON CONFLICT DO NOTHING
 		 RETURNING id`,
 		[device.id, String(command.cmdId || "18"), String(command.cmdId || "18"), JSON.stringify(params)],
@@ -60,6 +60,7 @@ async function queueOperation(deviceIdentity, command) {
 		 JOIN devices ON devices.id = device_operations.device_id
 		 WHERE device_operations.id = $1 OR (
 			devices.id = $2 AND device_operations.operation_key = $3 AND device_operations.params = $4::jsonb
+			AND device_operations.params_hash = md5($4::jsonb::text)
 		 )
 		 ORDER BY device_operations.id DESC
 		 LIMIT 1`,

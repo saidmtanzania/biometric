@@ -1757,6 +1757,95 @@ input::placeholder {
   line-height: 1.4;
 }
 
+.photo-upload-panel {
+  margin: 12px 0 14px;
+  padding: 13px;
+  background: rgba(32, 43, 37, 0.62);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.photo-upload-panel__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.photo-upload-panel__heading strong {
+  display: block;
+  margin-top: 4px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.photo-upload-control {
+  position: relative;
+  display: block;
+  cursor: pointer;
+}
+
+.photo-upload-control input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+}
+
+.photo-upload-control__content {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 64px;
+  padding: 11px 13px;
+  color: var(--cyan);
+  background: rgba(115, 215, 208, 0.045);
+  border: 1px dashed rgba(115, 215, 208, 0.36);
+  border-radius: 5px;
+}
+
+.photo-upload-control__content > span {
+  min-width: 0;
+}
+
+.photo-upload-control__content strong,
+.photo-upload-control__content small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.photo-upload-control__content strong {
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.photo-upload-control__content small {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.photo-upload-control:hover .photo-upload-control__content,
+.photo-upload-control:focus-within .photo-upload-control__content {
+  background: var(--cyan-soft);
+  border-color: var(--cyan);
+}
+
+.photo-upload-ready {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 9px;
+  color: var(--lime);
+  font-size: 10px;
+}
+
 .enrollment-result {
   display: flex;
   align-items: center;

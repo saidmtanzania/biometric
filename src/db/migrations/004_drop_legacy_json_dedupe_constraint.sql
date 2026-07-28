@@ -1,0 +1,12 @@
+ALTER TABLE device_operations
+DROP CONSTRAINT IF EXISTS device_operations_device_id_operation_key_params_key;
+
+ALTER TABLE device_configuration_jobs
+DROP CONSTRAINT IF EXISTS device_configuration_jobs_device_id_configuration_key_param_key;
+
+ALTER TABLE device_configuration_jobs
+DROP CONSTRAINT IF EXISTS device_configuration_jobs_device_id_configuration_key_params_key;
+
+DROP INDEX IF EXISTS device_operations_device_id_operation_key_params_key;
+DROP INDEX IF EXISTS device_configuration_jobs_device_id_configuration_key_param_key;
+DROP INDEX IF EXISTS device_configuration_jobs_device_id_configuration_key_params_key;

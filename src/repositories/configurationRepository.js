@@ -36,8 +36,8 @@ async function queueConfiguration(deviceIdentity, configuration) {
 	const params = configuration.params || {};
 	const configId = String(configuration.configId || "10");
 	const insert = await query(
-		`INSERT INTO device_configuration_jobs (device_id, configuration_key, protocol_config_id, params)
-		 VALUES ($1, $2, $3, $4::jsonb)
+		`INSERT INTO device_configuration_jobs (device_id, configuration_key, protocol_config_id, params, params_hash)
+			 VALUES ($1, $2, $3, $4::jsonb, md5($4::jsonb::text))
 		 ON CONFLICT DO NOTHING
 		 RETURNING id`,
 		[device.id, configId, configId, JSON.stringify(params)],
@@ -49,6 +49,7 @@ async function queueConfiguration(deviceIdentity, configuration) {
 		 JOIN devices ON devices.id = device_configuration_jobs.device_id
 		 WHERE device_configuration_jobs.id = $1 OR (
 			devices.id = $2 AND device_configuration_jobs.configuration_key = $3 AND device_configuration_jobs.params = $4::jsonb
+			AND device_configuration_jobs.params_hash = md5($4::jsonb::text)
 		 )
 		 ORDER BY device_configuration_jobs.id DESC
 		 LIMIT 1`,

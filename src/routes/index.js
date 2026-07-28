@@ -1,4 +1,5 @@
 const express = require("express");
+const multer = require("multer");
 const { getDatabaseStatus } = require("../db");
 const {
 	commandToResponse,
@@ -36,6 +37,17 @@ const { getKnownUsers } = require("../services/userDirectoryService");
 const { publishRealtime } = require("../realtime/webSocketHub");
 
 const router = express.Router();
+const photoUpload = multer({
+	storage: multer.memoryStorage(),
+	limits: { fileSize: 50 * 1024 },
+	fileFilter: (req, file, callback) => {
+		if (["image/jpeg", "image/png", "image/bmp", "image/x-ms-bmp"].includes(file.mimetype)) {
+			return callback(null, true);
+		}
+
+		return callback(new Error("Only JPEG, PNG, and BMP images are supported."));
+	},
+});
 const loginRoutes = ["/matrix/login", "/login"];
 const pollRoutes = ["/matrix/poll", "/poll"];
 const getCommandRoutes = ["/matrix/getcmd", "/matrix/get-command", "/getcmd", "/get-command"];
@@ -93,6 +105,13 @@ function getUserConfigurationParams(req) {
 	return Object.fromEntries(Object.entries({ ...req.query, ...req.body }).filter(([key]) => !reservedFields.has(key)));
 }
 
+function getPhotoFormat(file) {
+	if (file.mimetype === "image/png") return "2";
+	if (file.mimetype === "image/bmp" || file.mimetype === "image/x-ms-bmp") return "3";
+
+	return file.originalname.toLowerCase().endsWith(".jpg") ? "1" : "0";
+}
+
 async function rememberDeviceRequest(deviceIdentity, requestType) {
 	const connector = resolveConnector(deviceIdentity);
 	const device = await registerDevice(deviceIdentity, {
@@ -142,6 +161,38 @@ router.post("/admin/commands", async (req, res) => {
 	return res.status(201).json({
 		...deviceIdentity,
 		...queued,
+	});
+});
+
+router.post("/admin/photo-data", (req, res) => {
+	if (!isLocalhost(req)) {
+		return res.status(403).json({ error: "Photo uploads are only available from localhost." });
+	}
+
+	return photoUpload.single("image")(req, res, (error) => {
+		if (error) {
+			const message = error.code === "LIMIT_FILE_SIZE"
+				? "Image must be 50 KB or smaller."
+				: error.message || "Image upload failed.";
+			return res.status(400).json({ error: message });
+		}
+
+		if (!req.file) {
+			return res.status(400).json({ error: "An image file is required." });
+		}
+
+		const data = req.file.buffer.toString("base64");
+
+		if (data.length > 70000) {
+			return res.status(400).json({ error: "The converted image exceeds the 70000-character COSEC limit." });
+		}
+
+		return res.json({
+			data,
+			filename: req.file.originalname,
+			photoFormat: getPhotoFormat(req.file),
+			size: req.file.size,
+		});
 	});
 });
 

@@ -4,11 +4,12 @@ const jsonHeaders = {
 };
 
 async function request(path, options = {}) {
+  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
   const response = await fetch(path, {
     ...options,
     cache: "no-store",
     headers: {
-      ...jsonHeaders,
+      ...(isFormData ? { Accept: "application/json" } : jsonHeaders),
       ...(options.headers || {}),
     },
   });
@@ -72,6 +73,16 @@ export function queueCommand({ device, cmdId, params }) {
       cmdId,
       params,
     }),
+  });
+}
+
+export function uploadPhoto(file) {
+  const formData = new FormData();
+  formData.append("image", file);
+
+  return request("/admin/photo-data", {
+    method: "POST",
+    body: formData,
   });
 }
 

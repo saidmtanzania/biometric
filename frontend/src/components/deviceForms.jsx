@@ -1,4 +1,5 @@
-import { Info, Send, Terminal, Trash2, UserRound } from "lucide-react";
+import { useState } from "react";
+import { CheckCircle2, Info, Send, Terminal, Trash2, Upload, UserRound } from "lucide-react";
 import { commandParameterDefinitions, commandPresets, enrollmentCredentialTypes, userCommandCatalog } from "../api/eventCatalog";
 
 const userIdCommandIds = new Set(["1", "2", "3", "4", "6", "7", "8", "9"]);
@@ -72,8 +73,8 @@ function getCommandDefaults(commandId, params, mode) {
   return nextParams;
 }
 
-function CommandParameterFields({ commandId, params, onChange }) {
-  const fields = commandParameterDefinitions[commandId] || [];
+function CommandParameterFields({ commandId, params, onChange, excludedKeys = [] }) {
+  const fields = (commandParameterDefinitions[commandId] || []).filter((field) => !excludedKeys.includes(field.key));
 
   if (!fields.length) {
     return <div className="user-command-empty"><Info size={14} /><span>This command has no request fields. The device response will appear after acknowledgement.</span></div>;
@@ -90,7 +91,9 @@ export function FormSelect({ label, value, options, onChange }) {
   return <label className="field-label">{label}<select value={value ?? options[0]?.[0] ?? ""} onChange={(event) => onChange(event.target.value)}>{options.map(([optionValue, optionLabel]) => <option key={optionValue} value={optionValue}>{optionLabel}</option>)}</select></label>;
 }
 
-export function DeviceCommandForm({ mode = "operations", commandId, params, advancedParams, confirm, submitting, onCommandChange, onParamsChange, onAdvancedParamsChange, onConfirmChange, onSubmit, onMessage, result, eyebrow, title, icon: Icon = Terminal, panelClassName = "", actionLabel, additionalPlaceholder }) {
+export function DeviceCommandForm({ mode = "operations", commandId, params, advancedParams, confirm, submitting, onCommandChange, onParamsChange, onAdvancedParamsChange, onConfirmChange, onSubmit, onMessage, onPhotoUpload, result, eyebrow, title, icon: Icon = Terminal, panelClassName = "", actionLabel, additionalPlaceholder }) {
+  const [photoFile, setPhotoFile] = useState(null);
+  const [photoUploadState, setPhotoUploadState] = useState("");
   const catalog = mode === "users" ? userCommandCatalog : commandPresets;
   const selectedCommand = catalog.find((command) => command.id === commandId);
   const commandKey = String(commandId);
@@ -107,6 +110,8 @@ export function DeviceCommandForm({ mode = "operations", commandId, params, adva
     onCommandChange(nextCommandId, getCommandDefaults(nextCommandId, params, mode));
     onAdvancedParamsChange("");
     onConfirmChange(false);
+    setPhotoFile(null);
+    setPhotoUploadState("");
   }
 
   function setEnrollmentType(credentialType) {
@@ -136,7 +141,28 @@ export function DeviceCommandForm({ mode = "operations", commandId, params, adva
       }
     }
 
-    const submissionParams = Object.fromEntries(Object.entries({ ...params, ...extraParams }).filter(([, value]) => value !== "" && value !== undefined));
+    let submissionParams = Object.fromEntries(Object.entries({ ...params, ...extraParams }).filter(([, value]) => value !== "" && value !== undefined));
+
+    if (commandKey === "9" && photoFile && onPhotoUpload) {
+      setPhotoUploadState("uploading");
+
+      try {
+        const uploadedPhoto = await onPhotoUpload(photoFile);
+        submissionParams = { ...submissionParams, data: uploadedPhoto.data, "photo-format": uploadedPhoto.photoFormat };
+      } catch (error) {
+        setPhotoUploadState("");
+        onMessage({ tone: "error", text: error.message });
+        return;
+      }
+    }
+
+    setPhotoUploadState("");
+
+    if (commandKey === "9" && !submissionParams.data) {
+      onMessage({ tone: "error", text: "Select an image file before queueing set-user-photo." });
+      return;
+    }
+
     const validationMessage = validateCommandForm(commandKey, submissionParams);
 
     if (validationMessage) {
@@ -159,10 +185,11 @@ export function DeviceCommandForm({ mode = "operations", commandId, params, adva
         <label className="field-label">{mode === "users" ? "Device action" : "Command"}<select value={commandId} onChange={(event) => setCommandType(event.target.value)}>{catalog.map((command) => <option key={command.id} value={command.id}>{command.id} · {command.label}</option>)}</select></label>
         <div className="user-command-meta"><span>{selectedCommand?.description}</span><span className={`risk-pill risk-pill--${selectedCommand?.risk}`}>{selectedCommand?.risk || "standard"}</span></div>
         {result}
-        {commandKey === "1" ? <div className="form-fields form-fields--two"><FormSelect label="Enrollment type (cred-type)" value={params["cred-type"] || "3"} options={enrollmentCredentialTypes.map((type) => [type.value, `${type.value} · ${type.label}`])} onChange={setEnrollmentType} /><FormField label="User ID (user-id)" value={params["user-id"] || ""} placeholder="Up to 15 chars" onChange={(value) => updateParam("user-id", value)} />{(() => { const selectedType = enrollmentCredentialTypes.find((type) => type.value === (params["cred-type"] || "3")); return <FormField label={selectedType?.fieldLabel || "Enrollment count"} value={params[selectedType?.field] || "1"} placeholder="1 - 10" onChange={(value) => updateParam(selectedType?.field, value)} />; })()}</div> : <CommandParameterFields commandId={commandKey} params={params} onChange={updateParam} />}
+        {commandKey === "1" ? <div className="form-fields form-fields--two"><FormSelect label="Enrollment type (cred-type)" value={params["cred-type"] || "3"} options={enrollmentCredentialTypes.map((type) => [type.value, `${type.value} · ${type.label}`])} onChange={setEnrollmentType} /><FormField label="User ID (user-id)" value={params["user-id"] || ""} placeholder="Up to 15 chars" onChange={(value) => updateParam("user-id", value)} />{(() => { const selectedType = enrollmentCredentialTypes.find((type) => type.value === (params["cred-type"] || "3")); return <FormField label={selectedType?.fieldLabel || "Enrollment count"} value={params[selectedType?.field] || "1"} placeholder="1 - 10" onChange={(value) => updateParam(selectedType?.field, value)} />; })()}</div> : <CommandParameterFields commandId={commandKey} params={params} onChange={updateParam} excludedKeys={commandKey === "9" && onPhotoUpload ? ["data"] : []} />}
+        {commandKey === "9" && onPhotoUpload && <section className="photo-upload-panel"><div className="photo-upload-panel__heading"><div><span className="eyebrow">Photo payload</span><strong>Upload user image</strong></div><Upload size={17} className="panel-icon" /></div><label className="photo-upload-control"><input type="file" accept=".jpg,.jpeg,.png,.bmp,image/jpeg,image/png,image/bmp" onChange={(event) => { setPhotoFile(event.target.files?.[0] || null); setPhotoUploadState(""); }} /><span className="photo-upload-control__content"><Upload size={19} /><span><strong>{photoFile ? photoFile.name : "Choose an image"}</strong><small>{photoUploadState === "uploading" ? "Converting on the backend..." : photoFile ? "Ready to convert and queue" : "JPEG, PNG, or BMP · up to 50 KB"}</small></span></span></label>{photoFile && photoUploadState !== "uploading" && <div className="photo-upload-ready"><CheckCircle2 size={14} /><span>The backend will convert this image to base64 when queued.</span></div>}</section>}
         <label className="field-label"><span>Additional protocol fields (JSON)</span><textarea value={advancedParams} placeholder={additionalPlaceholder || '{"data-1":"template-or-vendor-field"}'} onChange={(event) => onAdvancedParamsChange(event.target.value)} /></label>
         {requiresConfirmation && <label className="confirm-check"><input type="checkbox" checked={confirm} onChange={(event) => onConfirmChange(event.target.checked)} /> <span>{confirmationText}</span></label>}
-        <button className={`button ${requiresConfirmation ? "button--danger" : "button--primary"}`} type="submit" disabled={submitting}><>{requiresConfirmation ? <Trash2 size={15} /> : <Send size={15} />}{submitting ? "Queueing..." : actionLabel || "Queue command"}</></button>
+        <button className={`button ${requiresConfirmation ? "button--danger" : "button--primary"}`} type="submit" disabled={submitting || photoUploadState === "uploading"}><>{requiresConfirmation ? <Trash2 size={15} /> : <Send size={15} />}{photoUploadState === "uploading" ? "Converting..." : submitting ? "Queueing..." : actionLabel || "Queue command"}</></button>
       </form>
     </section>
   );
