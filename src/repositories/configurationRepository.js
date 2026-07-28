@@ -38,7 +38,7 @@ async function queueConfiguration(deviceIdentity, configuration) {
 	const insert = await query(
 		`INSERT INTO device_configuration_jobs (device_id, configuration_key, protocol_config_id, params)
 		 VALUES ($1, $2, $3, $4::jsonb)
-		 ON CONFLICT (device_id, configuration_key, params) DO NOTHING
+		 ON CONFLICT DO NOTHING
 		 RETURNING id`,
 		[device.id, configId, configId, JSON.stringify(params)],
 	);

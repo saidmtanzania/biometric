@@ -37,7 +37,7 @@ async function queueOperation(deviceIdentity, command) {
 	const insert = await query(
 		`INSERT INTO device_operations (device_id, operation_key, protocol_command_id, params)
 		 VALUES ($1, $2, $3, $4::jsonb)
-		 ON CONFLICT (device_id, operation_key, params) DO NOTHING
+		 ON CONFLICT DO NOTHING
 		 RETURNING id`,
 		[device.id, String(command.cmdId || "18"), String(command.cmdId || "18"), JSON.stringify(params)],
 	);
@@ -126,7 +126,7 @@ async function completeOperation(deviceIdentity, commandId, result) {
 
 async function getState(deviceIdentity) {
 	const device = await ensureDeviceRecord(deviceIdentity);
-	const [queued, inFlight, completed] = await Promise.all([
+	const [queued, inFlight, completed, lastCompleted, lastEnrollment] = await Promise.all([
 		query("SELECT COUNT(*)::integer AS count FROM device_operations WHERE device_id = $1 AND state = 'queued'", [device.id]),
 		query(
 			`SELECT device_operations.*, devices.device_type, devices.serial_no
@@ -136,6 +136,21 @@ async function getState(deviceIdentity) {
 			[device.id],
 		),
 		query("SELECT COUNT(*)::integer AS count FROM device_operations WHERE device_id = $1 AND state IN ('succeeded', 'failed')", [device.id]),
+		query(
+			`SELECT device_operations.*, devices.device_type, devices.serial_no
+			 FROM device_operations JOIN devices ON devices.id = device_operations.device_id
+			 WHERE device_operations.device_id = $1 AND device_operations.state IN ('succeeded', 'failed')
+			 ORDER BY completed_at DESC, device_operations.id DESC LIMIT 1`,
+			[device.id],
+		),
+		query(
+			`SELECT device_operations.*, devices.device_type, devices.serial_no
+			 FROM device_operations JOIN devices ON devices.id = device_operations.device_id
+			 WHERE device_operations.device_id = $1 AND device_operations.protocol_command_id = '1'
+				AND device_operations.state IN ('succeeded', 'failed')
+			 ORDER BY completed_at DESC, device_operations.id DESC LIMIT 1`,
+			[device.id],
+		),
 	]);
 
 	return {
@@ -144,6 +159,8 @@ async function getState(deviceIdentity) {
 		queued: queued.rows[0].count,
 		inFlight: mapOperation(inFlight.rows[0]) || null,
 		completed: completed.rows[0].count,
+		lastCompleted: mapOperation(lastCompleted.rows[0]) || null,
+		lastEnrollment: mapOperation(lastEnrollment.rows[0]) || null,
 	};
 }
 

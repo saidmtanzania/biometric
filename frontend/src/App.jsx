@@ -52,7 +52,7 @@ import {
   getAttendanceDirection,
   isUserAttendanceEvent,
 } from "./api/attendance";
-import { categoryLabels, commandPresets, deviceTypes } from "./api/eventCatalog";
+import { categoryLabels, commandPresets, deviceTypes, enrollmentCredentialTypes } from "./api/eventCatalog";
 
 const DEVICE_STORAGE_KEY = "biometric-control-room-device";
 
@@ -468,6 +468,16 @@ function OperationsView({ device, capabilities, commandState, userState, onComma
 
   const submitCommand = async (event) => {
     event.preventDefault();
+
+    if (commandId === "1") {
+      const validationMessage = validateEnrollmentForm(commandParams);
+
+      if (validationMessage) {
+        setFormMessage({ tone: "error", text: validationMessage });
+        return;
+      }
+    }
+
     setSubmitting("command");
     setFormMessage(null);
     try {
@@ -480,6 +490,22 @@ function OperationsView({ device, capabilities, commandState, userState, onComma
       setSubmitting("");
     }
   };
+
+  function setCommandType(commandValue) {
+    setCommandId(commandValue);
+    setCommandParams(commandValue === "1" ? { "cred-type": "3", "finger-no": "1" } : {});
+  }
+
+  function setCredentialType(credentialType) {
+    const nextParams = Object.fromEntries(Object.entries(commandParams).filter(([key]) => !["card", "finger-no", "palm-no"].includes(key)));
+    nextParams["cred-type"] = credentialType;
+
+    if (["1", "2"].includes(credentialType)) nextParams.card = "1";
+    if (credentialType === "3") nextParams["finger-no"] = "1";
+    if (credentialType === "4") nextParams["palm-no"] = "1";
+
+    setCommandParams(nextParams);
+  }
 
   const submitUser = async (event) => {
     event.preventDefault();
@@ -505,6 +531,13 @@ function OperationsView({ device, capabilities, commandState, userState, onComma
   };
 
   const selectedPreset = commandPresets.find((preset) => preset.id === commandId);
+  const lastEnrollment = commandState?.lastEnrollment || null;
+
+  function loadFailedEnrollment() {
+    setCommandId("1");
+    setCommandParams({ ...(lastEnrollment?.params || {}) });
+    setFormMessage({ tone: "info", text: "Failed enrollment loaded. Adjust the count or credential type, then queue it again." });
+  }
 
   return (
     <div className="view-stack">
@@ -515,7 +548,7 @@ function OperationsView({ device, capabilities, commandState, userState, onComma
         <QueueStatus title="User configuration" icon={Users} state={userState} type="configuration" />
       </div>
       <div className="forms-grid">
-        <section className="panel form-panel"><div className="panel-heading"><div><span className="eyebrow">Command pipeline</span><h3>Send a device command</h3></div><Terminal size={17} className="panel-icon" /></div><form onSubmit={submitCommand}><label className="field-label">Command<select value={commandId} onChange={(event) => { setCommandId(event.target.value); setCommandParams({}); }}>{commandPresets.map((preset) => <option key={preset.id} value={preset.id}>{preset.id} · {preset.label}</option>)}</select></label><p className="field-help">{selectedPreset?.description}</p>{commandId === "1" && <div className="form-fields"><FormField label="Credential type" value={commandParams["cred-type"] || ""} placeholder="1 - 4" onChange={(value) => setCommandParams({ ...commandParams, "cred-type": value })} /><FormField label="User ID" value={commandParams["user-id"] || ""} placeholder="e.g. 00000005" onChange={(value) => setCommandParams({ ...commandParams, "user-id": value })} /><FormField label="Finger no." value={commandParams["finger-no"] || ""} placeholder="1 - 10" onChange={(value) => setCommandParams({ ...commandParams, "finger-no": value })} /></div>}<button className="button button--primary" type="submit" disabled={submitting === "command"}><Send size={15} />{submitting === "command" ? "Queueing..." : "Queue command"}</button></form></section>
+        <section className="panel form-panel"><div className="panel-heading"><div><span className="eyebrow">Command pipeline</span><h3>Send a device command</h3></div><Terminal size={17} className="panel-icon" /></div><form onSubmit={submitCommand}><label className="field-label">Command<select value={commandId} onChange={(event) => setCommandType(event.target.value)}>{commandPresets.map((preset) => <option key={preset.id} value={preset.id}>{preset.id} · {preset.label}</option>)}</select></label><p className="field-help">{selectedPreset?.description}</p>{lastEnrollment && <EnrollmentResult operation={lastEnrollment} onLoadRetry={lastEnrollment.state === "failed" ? loadFailedEnrollment : undefined} />}{commandId === "1" && <div className="form-fields form-fields--two"><FormSelect label="Enrollment type (cred-type)" value={commandParams["cred-type"] || "3"} options={enrollmentCredentialTypes.map((type) => [type.value, `${type.value} · ${type.label}`])} onChange={setCredentialType} /><FormField label="User ID (user-id)" value={commandParams["user-id"] || ""} placeholder="Up to 15 chars" onChange={(value) => setCommandParams({ ...commandParams, "user-id": value })} />{(() => { const selectedType = enrollmentCredentialTypes.find((type) => type.value === (commandParams["cred-type"] || "3")); return <FormField label={selectedType?.fieldLabel || "Enrollment count"} value={commandParams[selectedType?.field] || "1"} placeholder="1 - 10" onChange={(value) => setCommandParams({ ...commandParams, [selectedType?.field]: value })} />; })()}</div>}<button className="button button--primary" type="submit" disabled={submitting === "command"}><Send size={15} />{submitting === "command" ? "Queueing..." : "Queue command"}</button></form></section>
         <section className="panel form-panel"><div className="panel-heading"><div><span className="eyebrow">User registry</span><h3>Queue a user profile</h3></div><UserRound size={17} className="panel-icon" /></div><form onSubmit={submitUser}><div className="form-fields form-fields--two"><FormField label="Reference user ID" value={userParams["ref-user-id"]} placeholder="8 digits" onChange={(value) => setUserParams({ ...userParams, "ref-user-id": value })} /><FormField label="User index" value={userParams["user-index"]} placeholder="Device index" onChange={(value) => setUserParams({ ...userParams, "user-index": value })} /><FormField label="User ID" value={userParams["user-id"]} placeholder="Up to 15 chars" onChange={(value) => setUserParams({ ...userParams, "user-id": value })} /><FormField label="Name" value={userParams.name} placeholder="Display name" onChange={(value) => setUserParams({ ...userParams, name: value })} /><FormSelect label="User active" value={userParams["user-active"]} options={[["1", "Active"], ["0", "Inactive"]]} onChange={(value) => setUserParams({ ...userParams, "user-active": value })} /><FormSelect label="VIP" value={userParams.vip} options={[["0", "No"], ["1", "Yes"]]} onChange={(value) => setUserParams({ ...userParams, vip: value })} /><FormSelect label="Validity enabled" value={userParams["validity-enable"]} options={[["0", "Disabled"], ["1", "Enabled"]]} onChange={(value) => setUserParams({ ...userParams, "validity-enable": value })} /><FormField label="End date DD" value={userParams["validity-date-dd"]} placeholder="DD" onChange={(value) => setUserParams({ ...userParams, "validity-date-dd": value })} /><FormField label="End date MM" value={userParams["validity-date-mm"]} placeholder="MM" onChange={(value) => setUserParams({ ...userParams, "validity-date-mm": value })} /><FormField label="End date YYYY" value={userParams["validity-date-yyyy"]} placeholder="YYYY" onChange={(value) => setUserParams({ ...userParams, "validity-date-yyyy": value })} /><FormField label="User PIN" value={userParams["user-pin"]} placeholder="1 - 6 digits" onChange={(value) => setUserParams({ ...userParams, "user-pin": value })} /><FormSelect label="Bypass finger" value={userParams["by-pass-finger"]} options={[["0", "Disabled"], ["1", "Enabled"]]} onChange={(value) => setUserParams({ ...userParams, "by-pass-finger": value })} /><FormSelect label="Bypass palm" value={userParams["by-pass-palm"]} options={[["0", "Disabled"], ["1", "Enabled"]]} onChange={(value) => setUserParams({ ...userParams, "by-pass-palm": value })} /><FormField label="Card 1" value={userParams.card1} placeholder="64-bit card value" onChange={(value) => setUserParams({ ...userParams, card1: value })} /><FormField label="Card 2" value={userParams.card2} placeholder="64-bit card value" onChange={(value) => setUserParams({ ...userParams, card2: value })} /><FormField label="User group" value={userParams["user-group"]} placeholder="0 - 999" onChange={(value) => setUserParams({ ...userParams, "user-group": value })} /></div><p className="field-help">This maps to COSEC config-id 10. Biometric templates are enrolled separately with command 1; visitor, holiday, absentee, and active-day fields are not documented for this device profile.</p><button className="button button--primary" type="submit" disabled={submitting === "user"}><Send size={15} />{submitting === "user" ? "Queueing..." : "Queue user profile"}</button></form></section>
       </div>
     </div>
@@ -544,6 +577,36 @@ function validateUserForm(params) {
   }
 
   return "";
+}
+
+function validateEnrollmentForm(params) {
+  const credentialType = String(params["cred-type"] || "");
+  const selectedType = enrollmentCredentialTypes.find((type) => type.value === credentialType);
+
+  if (!selectedType) {
+    return "Select an enrollment type: Read Only Card, Smart Card, Finger, or Palm.";
+  }
+
+  if (!/^[A-Za-z0-9]{1,15}$/.test(String(params["user-id"] || ""))) {
+    return "User ID is required and must be 1 to 15 letters or numbers.";
+  }
+
+  if (!/^(?:[1-9]|10)$/.test(String(params[selectedType.field] || ""))) {
+    return `${selectedType.fieldLabel} must be between 1 and 10.`;
+  }
+
+  return "";
+}
+
+function EnrollmentResult({ operation, onLoadRetry }) {
+  const credentialType = enrollmentCredentialTypes.find((type) => type.value === operation.params?.["cred-type"]);
+  const countField = credentialType?.field;
+  const requestedCount = countField ? operation.params?.[countField] : undefined;
+  const returnedCount = operation.result?.params?.[countField];
+  const deviceStatus = operation.result?.status ?? operation.result?.params?.status;
+  const succeeded = operation.state === "succeeded";
+
+  return <div className={`enrollment-result enrollment-result--${succeeded ? "success" : "failed"}`}><div><span className="eyebrow">Last enrollment</span><strong>{succeeded ? "Enrollment completed" : "Enrollment failed"}</strong><small>{credentialType?.label || "Credential"} · user {operation.params?.["user-id"] || "--"} · requested {requestedCount || "--"}{returnedCount !== undefined ? ` · device reported ${returnedCount}` : ""}{deviceStatus !== undefined ? ` · device status ${deviceStatus}` : ""}</small></div>{onLoadRetry && <button className="button button--compact" type="button" onClick={onLoadRetry}>Load failed retry</button>}</div>;
 }
 
 function FormField({ label, value, placeholder, onChange }) {

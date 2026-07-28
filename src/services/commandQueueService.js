@@ -113,6 +113,13 @@ async function getState(deviceIdentity) {
 	}
 
 	const deviceKey = getDeviceKey(deviceIdentity);
+	const deviceCompletedCommands = completedCommands.filter((command) => command.deviceType === deviceIdentity.deviceType && command.serialNo === deviceIdentity.serialNo);
+	const lastCompleted = [...deviceCompletedCommands]
+		.filter((command) => command.deviceType === deviceIdentity.deviceType && command.serialNo === deviceIdentity.serialNo)
+		.sort((left, right) => String(right.completedAt || "").localeCompare(String(left.completedAt || "")))[0] || null;
+	const lastEnrollment = [...deviceCompletedCommands]
+		.filter((command) => command.cmdId === "1")
+		.sort((left, right) => String(right.completedAt || "").localeCompare(String(left.completedAt || "")))[0] || null;
 
 	return {
 		deviceType: deviceIdentity.deviceType,
@@ -120,6 +127,8 @@ async function getState(deviceIdentity) {
 		queued: getQueue(deviceIdentity).length,
 		inFlight: inFlightCommands.get(deviceKey) || null,
 		completed: completedCommands.filter((command) => command.deviceType === deviceIdentity.deviceType && command.serialNo === deviceIdentity.serialNo).length,
+		lastCompleted,
+		lastEnrollment,
 	};
 }
 
