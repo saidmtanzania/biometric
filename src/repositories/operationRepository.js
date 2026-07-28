@@ -19,6 +19,18 @@ function mapOperation(row) {
 	};
 }
 
+async function recoverStaleCountOperations(deviceId) {
+	await query(
+		`UPDATE device_operations
+		 SET state = 'failed', completed_at = NOW(), result = $2::jsonb
+		 WHERE device_id = $1
+		   AND state = 'in-flight'
+		   AND protocol_command_id IN ('6', '22')
+		   AND claimed_at < NOW() - INTERVAL '90 seconds'`,
+		[deviceId, JSON.stringify({ status: "0", error: "Device acknowledgement timed out after command claim." })],
+	);
+}
+
 async function getOperation(deviceIdentity, operationId) {
 	const result = await query(
 		`SELECT device_operations.*, devices.device_type, devices.serial_no
@@ -124,8 +136,22 @@ async function completeOperation(deviceIdentity, commandId, result) {
 	return updated.rows[0] ? getOperation(deviceIdentity, updated.rows[0].id) : undefined;
 }
 
+async function recoverInFlightOperation(deviceIdentity, operationId) {
+	const device = await ensureDeviceRecord(deviceIdentity);
+	const updated = await query(
+		`UPDATE device_operations
+		 SET state = 'failed', completed_at = NOW(), result = $1::jsonb
+		 WHERE id = $2 AND device_id = $3 AND state = 'in-flight'
+		 RETURNING id`,
+		[JSON.stringify({ status: "0", error: "Manually released after device acknowledgement timeout." }), operationId, device.id],
+	);
+
+	return updated.rows[0] ? getOperation(deviceIdentity, updated.rows[0].id) : undefined;
+}
+
 async function getState(deviceIdentity) {
 	const device = await ensureDeviceRecord(deviceIdentity);
+	await recoverStaleCountOperations(device.id);
 	const [queued, inFlight, completed, lastCompleted, lastEnrollment, lastUserOperation, lastUserCount, lastCredentialCount] = await Promise.all([
 		query("SELECT COUNT(*)::integer AS count FROM device_operations WHERE device_id = $1 AND state = 'queued'", [device.id]),
 		query(
@@ -199,4 +225,5 @@ module.exports = {
 	claimNextOperation,
 	mapOperation,
 	queueOperation,
+	recoverInFlightOperation,
 };

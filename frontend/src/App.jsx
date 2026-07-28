@@ -45,6 +45,7 @@ import {
   getDevices,
   getSystemStatus,
   getUserState,
+  recoverCommand,
   queueCommand,
   queueUserConfiguration,
 } from "./api/client";
@@ -58,7 +59,7 @@ import {
   getAttendanceDirection,
   isUserAttendanceEvent,
 } from "./api/attendance";
-import { categoryLabels, commandPresets, deviceTypes, enrollmentCredentialTypes, userCommandCatalog } from "./api/eventCatalog";
+import { categoryLabels, commandPresets, credentialCountTypes, deviceTypes, enrollmentCredentialTypes, userCommandCatalog } from "./api/eventCatalog";
 
 const DEVICE_STORAGE_KEY = "biometric-control-room-device";
 
@@ -499,8 +500,9 @@ const userProfileDefaults = {
   "user-group": "0",
 };
 
-const userIdCommandIds = new Set(["1", "2", "3", "4", "7", "8", "9"]);
-const credentialCommandIds = new Set(["1", "2", "3", "4"]);
+const userIdCommandIds = new Set(["1", "2", "3", "4", "6", "7", "8", "9"]);
+const credentialTypeCommandIds = new Set(["1", "2", "3", "4"]);
+const credentialSlotCommandIds = new Set(["1", "2", "3", "4"]);
 
 function formatKnownUserDate(value) {
   return value ? new Date(value).toLocaleString() : "Not seen";
@@ -523,7 +525,13 @@ function validateUserCommandForm(commandId, params) {
     return "User ID is required and must be 1 to 15 letters or numbers.";
   }
 
-  if (credentialCommandIds.has(commandId)) {
+  if (commandId === "6") {
+    return credentialCountTypes.some((type) => type.value === String(params["cred-type"] || ""))
+      ? ""
+      : "Command 6 requires credential type 1 (Card), 2 (Finger), or 3 (Palm).";
+  }
+
+  if (credentialTypeCommandIds.has(commandId)) {
     const credentialType = enrollmentCredentialTypes.find((type) => type.value === String(params["cred-type"] || ""));
     if (!credentialType) return "Select a credential type for this credential action.";
 
@@ -554,16 +562,26 @@ function UsersView({ device, capabilities, userState, commandState, onCommandQue
   const knownUsers = userState?.users || [];
   const eventOnlyUsers = userState?.eventOnlyUsers || [];
   const selectedCommand = userCommandCatalog.find((command) => command.id === userCommandId);
-  const selectedCredentialType = enrollmentCredentialTypes.find((type) => type.value === String(userCommandParams["cred-type"] || "3"));
+  const selectedCredentialTypes = enrollmentCredentialTypes;
+  const selectedCredentialType = selectedCredentialTypes.find((type) => type.value === String(userCommandParams["cred-type"] || "3"));
   const needsUserId = userIdCommandIds.has(userCommandId);
-  const needsCredential = credentialCommandIds.has(userCommandId);
+  const needsCredential = credentialTypeCommandIds.has(userCommandId);
+  const needsCredentialSlot = credentialSlotCommandIds.has(userCommandId);
   const destructive = ["5", "7"].includes(userCommandId);
   const deviceUserCount = getOperationResultValue(commandState?.lastUserCount, ["user-count", "user-count-no", "count", "total-users"]);
-  const credentialCount = getOperationResultValue(commandState?.lastCredentialCount, ["credential-count", "credential-count-no", "count", "total-credentials"]);
+  const credentialCountCard = getOperationResultValue(commandState?.lastCredentialCount, ["cred-count-card"]);
+  const credentialCountFinger = getOperationResultValue(commandState?.lastCredentialCount, ["cred-count-finger"]);
+  const credentialCountPalm = getOperationResultValue(commandState?.lastCredentialCount, ["cred-count-palm"]);
+  const credentialCount = [credentialCountCard, credentialCountFinger, credentialCountPalm].some((value) => value !== undefined)
+    ? `Card ${credentialCountCard ?? "--"} · Finger ${credentialCountFinger ?? "--"} · Palm ${credentialCountPalm ?? "--"}`
+    : undefined;
 
   function setUserCommandType(commandId) {
     const nextParams = userCommandParams["user-id"] ? { "user-id": userCommandParams["user-id"] } : {};
-    if (credentialCommandIds.has(commandId)) Object.assign(nextParams, { "cred-type": "3", "finger-no": "1" });
+    if (credentialTypeCommandIds.has(commandId)) {
+      nextParams["cred-type"] = "3";
+      if (credentialSlotCommandIds.has(commandId)) nextParams["finger-no"] = "1";
+    }
     setUserCommandId(commandId);
     setUserCommandParams(nextParams);
     setAdvancedParams("");
@@ -573,9 +591,11 @@ function UsersView({ device, capabilities, userState, commandState, onCommandQue
   function setCredentialType(credentialType) {
     const nextParams = Object.fromEntries(Object.entries(userCommandParams).filter(([key]) => !["card", "finger-no", "palm-no"].includes(key)));
     nextParams["cred-type"] = credentialType;
-    if (["1", "2"].includes(credentialType)) nextParams.card = "1";
-    if (credentialType === "3") nextParams["finger-no"] = "1";
-    if (credentialType === "4") nextParams["palm-no"] = "1";
+    if (needsCredentialSlot) {
+      if (["1", "2"].includes(credentialType)) nextParams.card = "1";
+      if (credentialType === "3") nextParams["finger-no"] = "1";
+      if (credentialType === "4") nextParams["palm-no"] = "1";
+    }
     setUserCommandParams(nextParams);
   }
 
@@ -603,7 +623,31 @@ function UsersView({ device, capabilities, userState, commandState, onCommandQue
   }
 
   async function requestCount(commandId) {
-    await queueUserAction(commandId, {});
+    if (commandId === "22") {
+      await queueUserAction(commandId, {});
+      return;
+    }
+
+    const userId = userCommandParams["user-id"] || knownUsers[0]?.userId || eventOnlyUsers[0]?.userId || "";
+    setUserCommandId("6");
+    setUserCommandParams({ "user-id": userId, "cred-type": userCommandParams["cred-type"] || "3" });
+    setAdvancedParams("");
+    setFormMessage({ tone: "info", text: userId ? `Credential count needs a user and type. Review ${userId} and queue command 6.` : "Credential count needs a user ID and type. Select a user, then queue command 6." });
+  }
+
+  async function submitCredentialCount() {
+    const params = {
+      "user-id": userCommandParams["user-id"] || "",
+      "cred-type": userCommandParams["cred-type"] || "3",
+    };
+    const validationMessage = validateUserCommandForm("6", params);
+
+    if (validationMessage || !/^[A-Za-z0-9]{1,15}$/.test(params["user-id"])) {
+      setFormMessage({ tone: "error", text: validationMessage || "User ID is required and must be 1 to 15 letters or numbers." });
+      return;
+    }
+
+    await queueUserAction("6", params);
   }
 
   async function submitUserCommand(event) {
@@ -679,12 +723,13 @@ function UsersView({ device, capabilities, userState, commandState, onCommandQue
       <div className="user-summary-grid">
         <article className="user-summary-card"><div><span className="eyebrow">Known users</span><strong>{knownUsers.length}</strong><small>Observed, registered, or configured by this platform</small></div><Users size={19} /></article>
         <article className="user-summary-card"><div><span className="eyebrow">Device user count</span><strong>{deviceUserCount ?? "--"}</strong><small>{commandState?.lastUserCount ? `Command 22 · ${commandState.lastUserCount.state}` : "Not requested from the device yet"}</small></div><button className="button button--compact" type="button" onClick={() => requestCount("22")} disabled={submitting === "command"}>Read count</button></article>
-        <article className="user-summary-card"><div><span className="eyebrow">Credential count</span><strong>{credentialCount ?? "--"}</strong><small>{commandState?.lastCredentialCount ? `Command 6 · ${commandState.lastCredentialCount.state}` : "Not requested from the device yet"}</small></div><button className="button button--compact" type="button" onClick={() => requestCount("6")} disabled={submitting === "command"}>Read count</button></article>
+        <article className="user-summary-card"><div><span className="eyebrow">Credential count</span><strong>{credentialCount ?? "--"}</strong><small>{commandState?.lastCredentialCount ? `Command 6 · ${commandState.lastCredentialCount.state}` : "Select a user and credential type"}</small></div><button className="button button--compact" type="button" onClick={() => requestCount("6")} disabled={submitting === "command"}>Set up count</button></article>
       </div>
       <div className="users-grid">
         <section className="panel user-directory-panel"><div className="panel-heading"><div><span className="eyebrow">User directory</span><h3>Profile users on this device</h3></div><Users size={17} className="panel-icon" /></div><div className="user-directory-note"><Info size={15} /><span>Showing users with a stored device profile or registry record. {eventOnlyUsers.length ? `${eventOnlyUsers.length} event-only ID${eventOnlyUsers.length === 1 ? " is" : "s are"} kept out of this profile list.` : "No event-only IDs are currently excluded."} COSEC PUSH provides a count command, not a documented user-list command.</span></div><div className="table-scroll user-table-scroll">{knownUsers.length ? <table className="data-table user-table"><thead><tr><th>User</th><th>Source</th><th>Events</th><th>Last seen</th><th /></tr></thead><tbody>{knownUsers.map((user) => <tr key={user.userId}><td><strong>{user.userId}</strong><small>{user.profile?.name || "No profile payload recorded"}</small></td><td><span className="user-source">{user.primarySource || "profile"}</span></td><td className="mono-cell">{user.eventCount}</td><td className="mono-cell">{formatKnownUserDate(user.lastSeenAt)}</td><td><button className="text-button user-row-action" type="button" onClick={() => selectKnownUser(user)}>Use user <ChevronRight size={13} /></button></td></tr>)}</tbody></table> : <EmptyState icon={Users} title="No profile users yet" detail="Queue a user profile or wait for a registry record from the device." />}</div></section>
         <section className="panel form-panel user-command-panel"><div className="panel-heading"><div><span className="eyebrow">Credential control</span><h3>Run a user action</h3></div><KeyRound size={17} className="panel-icon" /></div><form onSubmit={submitUserCommand}><label className="field-label">Device action<select value={userCommandId} onChange={(event) => setUserCommandType(event.target.value)}>{userCommandCatalog.map((command) => <option key={command.id} value={command.id}>{command.id} · {command.label}</option>)}</select></label><div className="user-command-meta"><span>{selectedCommand?.description}</span><span className={`risk-pill risk-pill--${selectedCommand?.risk}`}>{selectedCommand?.risk}</span></div>{commandState?.lastUserOperation && <UserCommandResult operation={commandState.lastUserOperation} onLoad={() => loadOperation(commandState.lastUserOperation)} />}{needsUserId && <FormField label="User ID (user-id)" value={userCommandParams["user-id"] || ""} placeholder="Up to 15 chars" onChange={(value) => setUserCommandParams({ ...userCommandParams, "user-id": value })} />}{needsCredential && <div className="form-fields form-fields--two"><FormSelect label="Credential type (cred-type)" value={userCommandParams["cred-type"] || "3"} options={enrollmentCredentialTypes.map((type) => [type.value, `${type.value} · ${type.label}`])} onChange={setCredentialType} />{(() => { const field = selectedCredentialType?.field || "finger-no"; const label = selectedCredentialType?.fieldLabel?.replace("count", "slot") || "Credential slot"; return <FormField label={label} value={userCommandParams[field] || "1"} placeholder={field === "card" ? "1 - 2" : "1 - 10"} onChange={(value) => setUserCommandParams({ ...userCommandParams, [field]: value })} />; })()}</div>}{userCommandId === "9" && <label className="field-label"><span>Photo payload (photo)</span><textarea value={userCommandParams.photo || ""} placeholder="Base64 or documented device photo payload" onChange={(event) => setUserCommandParams({ ...userCommandParams, photo: event.target.value })} /></label>}{["5", "6", "22"].includes(userCommandId) && <div className="user-command-empty"><Info size={14} /><span>This command has no required form fields. The device response will appear below after acknowledgement.</span></div>}<label className="field-label"><span>Additional protocol fields (JSON)</span><textarea value={advancedParams} placeholder='{"field-name":"value"}' onChange={(event) => setAdvancedParams(event.target.value)} /></label>{destructive && <label className="confirm-check"><input type="checkbox" checked={confirmDestructive} onChange={(event) => setConfirmDestructive(event.target.checked)} /> <span>{userCommandId === "5" ? "I understand this removes every credential on the device." : "I understand this removes the selected user from the device."}</span></label>}<button className={`button ${destructive ? "button--danger" : "button--primary"}`} type="submit" disabled={submitting === "command"}>{destructive ? <Trash2 size={15} /> : <Send size={15} />}{submitting === "command" ? "Queueing..." : "Queue device action"}</button></form></section>
       </div>
+      {userCommandId === "6" && <section className="panel form-panel user-count-request-panel"><div className="panel-heading"><div><span className="eyebrow">Credential count request</span><h3>Count credentials for this user</h3></div><KeyRound size={17} className="panel-icon" /></div><form onSubmit={(event) => { event.preventDefault(); submitCredentialCount(); }}><FormSelect label="Credential type (cred-type)" value={userCommandParams["cred-type"] || "3"} options={credentialCountTypes.map((type) => [type.value, `${type.value} · ${type.label}`])} onChange={(value) => setUserCommandParams({ ...userCommandParams, "cred-type": value })} /><p className="field-help">COSEC command 6 requires the user ID above and one documented type: Card, Finger, or Palm.</p><button className="button button--primary" type="submit" disabled={submitting === "command"}><Send size={15} />{submitting === "command" ? "Queueing..." : "Queue credential count"}</button></form></section>}
       {userState?.lastCompleted && <ProfileResult operation={userState.lastCompleted} />}
       <section className="panel form-panel user-profile-panel"><div className="panel-heading"><div><span className="eyebrow">User profile</span><h3>Write config-id 10</h3></div><UserRound size={17} className="panel-icon" /></div><form onSubmit={submitProfile}><div className="form-fields form-fields--two"><FormField label="Reference user ID" value={profileParams["ref-user-id"]} placeholder="8 digits" onChange={(value) => setProfileParams({ ...profileParams, "ref-user-id": value })} /><FormField label="User index" value={profileParams["user-index"]} placeholder="Device index" onChange={(value) => setProfileParams({ ...profileParams, "user-index": value })} /><FormField label="User ID" value={profileParams["user-id"]} placeholder="Up to 15 chars" onChange={(value) => setProfileParams({ ...profileParams, "user-id": value })} /><FormField label="Name" value={profileParams.name} placeholder="Display name" onChange={(value) => setProfileParams({ ...profileParams, name: value })} /><FormSelect label="User active" value={profileParams["user-active"]} options={[["1", "Active"], ["0", "Inactive"]]} onChange={(value) => setProfileParams({ ...profileParams, "user-active": value })} /><FormSelect label="VIP" value={profileParams.vip} options={[["0", "No"], ["1", "Yes"]]} onChange={(value) => setProfileParams({ ...profileParams, vip: value })} /><FormSelect label="Validity enabled" value={profileParams["validity-enable"]} options={[["0", "Disabled"], ["1", "Enabled"]]} onChange={(value) => setProfileParams({ ...profileParams, "validity-enable": value })} /><FormField label="End date DD" value={profileParams["validity-date-dd"]} placeholder="DD" onChange={(value) => setProfileParams({ ...profileParams, "validity-date-dd": value })} /><FormField label="End date MM" value={profileParams["validity-date-mm"]} placeholder="MM" onChange={(value) => setProfileParams({ ...profileParams, "validity-date-mm": value })} /><FormField label="End date YYYY" value={profileParams["validity-date-yyyy"]} placeholder="YYYY" onChange={(value) => setProfileParams({ ...profileParams, "validity-date-yyyy": value })} /><FormField label="User PIN" value={profileParams["user-pin"]} placeholder="1 - 6 digits" onChange={(value) => setProfileParams({ ...profileParams, "user-pin": value })} /><FormSelect label="Bypass finger" value={profileParams["by-pass-finger"]} options={[["0", "Disabled"], ["1", "Enabled"]]} onChange={(value) => setProfileParams({ ...profileParams, "by-pass-finger": value })} /><FormSelect label="Bypass palm" value={profileParams["by-pass-palm"]} options={[["0", "Disabled"], ["1", "Enabled"]]} onChange={(value) => setProfileParams({ ...profileParams, "by-pass-palm": value })} /><FormField label="Card 1" value={profileParams.card1} placeholder="64-bit card value" onChange={(value) => setProfileParams({ ...profileParams, card1: value })} /><FormField label="Card 2" value={profileParams.card2} placeholder="64-bit card value" onChange={(value) => setProfileParams({ ...profileParams, card2: value })} /><FormSelect label="Date of birth enabled" value={profileParams["dob-enable"]} options={[["0", "Disabled"], ["1", "Enabled"]]} onChange={(value) => setProfileParams({ ...profileParams, "dob-enable": value })} /><FormField label="DOB DD" value={profileParams["dob-dd"]} placeholder="DD" onChange={(value) => setProfileParams({ ...profileParams, "dob-dd": value })} /><FormField label="DOB MM" value={profileParams["dob-mm"]} placeholder="MM" onChange={(value) => setProfileParams({ ...profileParams, "dob-mm": value })} /><FormField label="DOB YYYY" value={profileParams["dob-yyyy"]} placeholder="YYYY" onChange={(value) => setProfileParams({ ...profileParams, "dob-yyyy": value })} /><FormField label="User group" value={profileParams["user-group"]} placeholder="0 - 999" onChange={(value) => setProfileParams({ ...profileParams, "user-group": value })} /></div><p className="field-help">Profile fields map to COSEC config-id 10. Biometric templates remain separate credential commands, and additional vendor fields can be supplied through the action JSON.</p><button className="button button--primary" type="submit" disabled={submitting === "profile"}><Send size={15} />{submitting === "profile" ? "Queueing..." : "Queue user profile"}</button></form></section>
     </div>
@@ -702,7 +747,7 @@ function ProfileResult({ operation }) {
   return <section className={`profile-result profile-result--${operation.state}`}><div><span className="eyebrow">Last user profile acknowledgement</span><strong>config-id {operation.configId} · {operation.state}</strong><small>User {operation.params?.["user-id"] || "--"} · operation #{operation.id} · device status {operation.result?.status ?? "--"}</small></div><details><summary>Raw acknowledgement</summary><pre>{JSON.stringify(operation.result || {}, null, 2)}</pre></details></section>;
 }
 
-function OperationsView({ device, capabilities, commandState, userState, onCommandQueued, onConfigurationQueued, actionError }) {
+function OperationsView({ device, devices, capabilities, commandState, userState, onCommandQueued, onConfigurationQueued, actionError }) {
   const [commandId, setCommandId] = useState("18");
   const [commandParams, setCommandParams] = useState({});
   const [userParams, setUserParams] = useState({
@@ -792,6 +837,28 @@ function OperationsView({ device, capabilities, commandState, userState, onComma
 
   const selectedPreset = commandPresets.find((preset) => preset.id === commandId);
   const lastEnrollment = commandState?.lastEnrollment || null;
+  const deviceRecord = devices.find((knownDevice) => knownDevice.deviceType === device.deviceType && knownDevice.serialNo === device.serialNo);
+  const lastDeviceSeenAt = deviceRecord?.lastSeenAt ? Date.parse(deviceRecord.lastSeenAt) : 0;
+  const deviceRequestAge = lastDeviceSeenAt ? Date.now() - lastDeviceSeenAt : Number.POSITIVE_INFINITY;
+  const pendingCommandCount = (commandState?.queued || 0) + (commandState?.inFlight ? 1 : 0);
+  const devicePollingStale = Boolean(pendingCommandCount && (deviceRequestAge > 30000 || !["poll", "get-command", "update-command"].includes(deviceRecord?.lastRequestType)));
+
+  async function releaseStuckCommand() {
+    if (!commandState?.inFlight) return;
+
+    setSubmitting("recover");
+    setFormMessage(null);
+
+    try {
+      await recoverCommand({ device, operationId: commandState.inFlight.id });
+      setFormMessage({ tone: "info", text: `Command #${commandState.inFlight.id} was released as failed. Restart/resume device polling before retrying it.` });
+      onCommandQueued();
+    } catch (error) {
+      setFormMessage({ tone: "error", text: error.message });
+    } finally {
+      setSubmitting("");
+    }
+  }
 
   function loadFailedEnrollment() {
     setCommandId("1");
@@ -803,6 +870,7 @@ function OperationsView({ device, capabilities, commandState, userState, onComma
     <div className="view-stack">
       <SectionHeading eyebrow="Device operations" title="Queue work for the controller" detail={`${capabilities?.capabilities?.commands?.length || "--"} commands · ${capabilities?.capabilities?.configurations?.length || "--"} configuration profiles · delivered on the next poll`} action={<span className="local-only"><ShieldAlert size={13} /> Local admin only</span>} />
       {(actionError || formMessage) && <div className={`notice notice--${formMessage?.tone || "error"}`}>{formMessage?.tone === "success" ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}<span>{formMessage?.text || actionError}</span>{formMessage && <button type="button" onClick={() => setFormMessage(null)}><X size={14} /></button>}</div>}
+      {devicePollingStale && <div className="notice notice--info device-poll-warning"><WifiOff size={16} /><span>{commandState.inFlight ? `Command #${commandState.inFlight.cmdId} is in flight and awaiting acknowledgement. ` : `${commandState.queued} command${commandState.queued === 1 ? " is" : "s are"} waiting locally. `}The device last contacted the server {deviceRecord?.lastSeenAt ? `at ${formatKnownUserDate(deviceRecord.lastSeenAt)}` : "without a recorded poll"} via {deviceRecord?.lastRequestType || "unknown request"}; it must resume <code>/poll</code> requests before command processing can continue.</span>{commandState.inFlight && <button className="button button--compact" type="button" onClick={releaseStuckCommand} disabled={submitting === "recover"}>{submitting === "recover" ? "Releasing..." : "Release stuck command"}</button>}</div>}
       <div className="operation-grid">
         <QueueStatus title="Command queue" icon={Command} state={commandState} type="command" />
         <QueueStatus title="User configuration" icon={Users} state={userState} type="configuration" />
@@ -1000,7 +1068,7 @@ export default function App() {
         {activeTab === "overview" && <Overview records={records} events={payload.events} loading={loading} onGoToEvents={() => setActiveTab("events")} />}
         {activeTab === "events" && <EventsView device={device} events={payload.events} eventPagination={payload.eventPagination} loading={loading || syncing} onPageChange={setEventPage} />}
         {activeTab === "users" && <UsersView device={device} capabilities={payload.capabilities} userState={payload.userState} commandState={payload.commandState} onCommandQueued={() => sync(true)} onConfigurationQueued={() => sync(true)} actionError={error} />}
-        {activeTab === "operations" && <OperationsView device={device} capabilities={payload.capabilities} commandState={payload.commandState} userState={payload.userState} onCommandQueued={() => sync(true)} onConfigurationQueued={() => sync(true)} actionError={error} />}
+        {activeTab === "operations" && <OperationsView device={device} devices={payload.devices} capabilities={payload.capabilities} commandState={payload.commandState} userState={payload.userState} onCommandQueued={() => sync(true)} onConfigurationQueued={() => sync(true)} actionError={error} />}
       </main>
       <footer className="app-footer"><span><span className="footer-dot" /> Local control plane</span><span>Auto-refresh every 10s</span><span>Device time is authoritative</span></footer>
     </div>

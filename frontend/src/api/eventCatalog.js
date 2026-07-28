@@ -21,6 +21,12 @@ export const enrollmentCredentialTypes = [
   { value: "4", label: "Palm", field: "palm-no", fieldLabel: "Palm count (palm-no)" },
 ];
 
+export const credentialCountTypes = [
+  { value: "1", label: "Card" },
+  { value: "2", label: "Finger" },
+  { value: "3", label: "Palm" },
+];
+
 export const userCommandCatalog = [
   { id: "1", label: "Enroll credential", risk: "high", description: "Enroll a finger, palm, read-only card, or smart card for a user." },
   { id: "2", label: "Delete credential", risk: "high", description: "Remove one credential slot from a user." },

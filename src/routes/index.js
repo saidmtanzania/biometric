@@ -19,6 +19,7 @@ const {
 	getState,
 	hasQueuedCommand,
 	queueCommand,
+	recoverCommand,
 	takeNextCommand,
 } = require("../services/commandQueueService");
 const {
@@ -348,6 +349,33 @@ router.get("/admin/commands/:deviceType/:serialNo", async (req, res) => {
 	}
 
 	return res.json(await getState(deviceIdentity));
+});
+
+router.post("/admin/commands/:deviceType/:serialNo/recover", async (req, res) => {
+	if (!isLocalhost(req)) {
+		return res.status(403).json({ error: "Command recovery is only available from localhost." });
+	}
+
+	const deviceIdentity = {
+		deviceType: req.params.deviceType,
+		serialNo: req.params.serialNo,
+	};
+	const operationId = getAdminValue(req, "operationId", "operation-id");
+
+	if (!isValidDeviceIdentity(deviceIdentity) || !/^[0-9]+$/.test(String(operationId || ""))) {
+		return res.status(400).json({ error: "A valid device identity and in-flight operationId are required." });
+	}
+
+	const recovered = await recoverCommand(deviceIdentity, operationId);
+
+	if (!recovered) {
+		return res.status(409).json({ error: "That operation is no longer in flight." });
+	}
+
+	const state = await getState(deviceIdentity);
+	publishRealtime("command.updated", deviceIdentity, { state });
+
+	return res.json({ ...deviceIdentity, operation: recovered, state });
 });
 
 router.get("/admin/users/:deviceType/:serialNo", async (req, res) => {

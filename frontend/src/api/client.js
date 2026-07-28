@@ -52,6 +52,13 @@ export function getCommandState(device) {
   return request(`/admin/commands/${encodeURIComponent(device.deviceType)}/${encodeURIComponent(device.serialNo)}`);
 }
 
+export function recoverCommand({ device, operationId }) {
+  return request(`/admin/commands/${encodeURIComponent(device.deviceType)}/${encodeURIComponent(device.serialNo)}/recover`, {
+    method: "POST",
+    body: JSON.stringify({ operationId }),
+  });
+}
+
 export function getUserState(device) {
   return request(`/admin/users/${encodeURIComponent(device.deviceType)}/${encodeURIComponent(device.serialNo)}`);
 }

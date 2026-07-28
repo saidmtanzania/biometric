@@ -2,8 +2,9 @@ const { enrollmentCredentialType } = require("../config");
 
 const allowedDeviceTypes = new Set(["0", "1", "2", "3", "5", "7"]);
 const credentialTypes = new Set(["1", "2", "3", "4"]);
+const credentialCountTypes = new Set(["1", "2", "3"]);
 const userCommandIds = new Set(["1", "2", "3", "4", "5", "6", "7", "8", "9", "22"]);
-const userCommandsRequiringId = new Set(["1", "2", "3", "4", "7", "8", "9"]);
+const userCommandsRequiringId = new Set(["1", "2", "3", "4", "6", "7", "8", "9"]);
 const enrollmentFlagValues = new Set(["0", "1"]);
 const enrollmentStringFields = new Set(["name", "designation", "branch", "department", "contact", "medical-history"]);
 const smartCardFlags = new Set([
@@ -96,6 +97,14 @@ function commandToResponse(command) {
 
 	if (String(command.cmdId) === "1") {
 		for (const field of ["cred-type", "user-id", "finger-no", "card", "palm-no"]) {
+			if (command.params[field] !== undefined) {
+				fields[field] = command.params[field];
+			}
+		}
+	}
+
+	if (String(command.cmdId) === "6") {
+		for (const field of ["cred-type", "user-id"]) {
 			if (command.params[field] !== undefined) {
 				fields[field] = command.params[field];
 			}
@@ -266,7 +275,9 @@ function validateCommandParams(cmdId, params = {}) {
 			errors.push("user-id is required and must be alphanumeric with a maximum of 15 characters.");
 		}
 
-		if (normalized["cred-type"] !== undefined && !credentialTypes.has(String(normalized["cred-type"]))) {
+		if (commandId === "6" && !credentialCountTypes.has(String(normalized["cred-type"] || ""))) {
+			errors.push("command 6 requires cred-type 1 (Card), 2 (Finger), or 3 (Palm).");
+		} else if (commandId !== "6" && normalized["cred-type"] !== undefined && !credentialTypes.has(String(normalized["cred-type"]))) {
 			errors.push("cred-type must be 1, 2, 3, or 4 when provided.");
 		}
 

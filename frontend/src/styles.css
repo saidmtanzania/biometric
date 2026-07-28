@@ -1840,6 +1840,18 @@ input::placeholder {
   border-color: rgba(230, 182, 107, 0.2);
 }
 
+.device-poll-warning .button {
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 0 10px;
+  color: var(--ink);
+  background: var(--amber);
+  border: 1px solid var(--amber);
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
 .notice span,
 .global-error span {
   flex: 1;

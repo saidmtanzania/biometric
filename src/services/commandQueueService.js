@@ -107,6 +107,28 @@ async function completeCommand(deviceIdentity, result) {
 	return completedCommand;
 }
 
+async function recoverCommand(deviceIdentity, operationId) {
+	if (isDatabaseConfigured()) {
+		return operationRepository.recoverInFlightOperation(deviceIdentity, operationId);
+	}
+
+	const deviceKey = getDeviceKey(deviceIdentity);
+	const command = inFlightCommands.get(deviceKey);
+
+	if (!command || String(command.id) !== String(operationId)) return undefined;
+
+	const recoveredCommand = {
+		...command,
+		completedAt: new Date().toISOString(),
+		result: { cmdId: command.cmdId, status: "0", error: "Manually released after device acknowledgement timeout." },
+	};
+
+	inFlightCommands.delete(deviceKey);
+	completedCommands.push(recoveredCommand);
+
+	return recoveredCommand;
+}
+
 async function getState(deviceIdentity) {
 	if (isDatabaseConfigured()) {
 		return operationRepository.getState(deviceIdentity);
@@ -151,5 +173,6 @@ module.exports = {
 	getState,
 	hasQueuedCommand,
 	queueCommand,
+	recoverCommand,
 	takeNextCommand,
 };
