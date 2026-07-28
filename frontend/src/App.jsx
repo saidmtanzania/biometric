@@ -518,6 +518,15 @@ function getOperationResultValue(operation, keys) {
   return undefined;
 }
 
+function formatCredentialCount(value, maximum) {
+  const rawValue = String(value ?? "").trim();
+
+  if (!rawValue) return "--";
+  if (!/^\d+$/.test(rawValue) || Number(rawValue) > maximum) return "Unavailable";
+
+  return rawValue;
+}
+
 function validateUserCommandForm(commandId, params) {
   if (commandId === "1") return validateEnrollmentForm(params);
 
@@ -572,8 +581,9 @@ function UsersView({ device, capabilities, userState, commandState, onCommandQue
   const credentialCountCard = getOperationResultValue(commandState?.lastCredentialCount, ["cred-count-card"]);
   const credentialCountFinger = getOperationResultValue(commandState?.lastCredentialCount, ["cred-count-finger"]);
   const credentialCountPalm = getOperationResultValue(commandState?.lastCredentialCount, ["cred-count-palm"]);
+  const credentialCountUser = commandState?.lastCredentialCount?.params?.["user-id"];
   const credentialCount = [credentialCountCard, credentialCountFinger, credentialCountPalm].some((value) => value !== undefined)
-    ? `Card ${credentialCountCard ?? "--"} · Finger ${credentialCountFinger ?? "--"} · Palm ${credentialCountPalm ?? "--"}`
+    ? `Card ${formatCredentialCount(credentialCountCard, 2)} · Finger ${formatCredentialCount(credentialCountFinger, 10)} · Palm ${formatCredentialCount(credentialCountPalm, 10)}`
     : undefined;
 
   function setUserCommandType(commandId) {
@@ -723,7 +733,7 @@ function UsersView({ device, capabilities, userState, commandState, onCommandQue
       <div className="user-summary-grid">
         <article className="user-summary-card"><div><span className="eyebrow">Known users</span><strong>{knownUsers.length}</strong><small>Observed, registered, or configured by this platform</small></div><Users size={19} /></article>
         <article className="user-summary-card"><div><span className="eyebrow">Device user count</span><strong>{deviceUserCount ?? "--"}</strong><small>{commandState?.lastUserCount ? `Command 22 · ${commandState.lastUserCount.state}` : "Not requested from the device yet"}</small></div><button className="button button--compact" type="button" onClick={() => requestCount("22")} disabled={submitting === "command"}>Read count</button></article>
-        <article className="user-summary-card"><div><span className="eyebrow">Credential count</span><strong>{credentialCount ?? "--"}</strong><small>{commandState?.lastCredentialCount ? `Command 6 · ${commandState.lastCredentialCount.state}` : "Select a user and credential type"}</small></div><button className="button button--compact" type="button" onClick={() => requestCount("6")} disabled={submitting === "command"}>Set up count</button></article>
+        <article className="user-summary-card"><div><span className="eyebrow">Credential count</span><strong>{credentialCount ?? "--"}</strong><small>{commandState?.lastCredentialCount ? `Command 6 · ${commandState.lastCredentialCount.state}${credentialCountUser ? ` · user ${credentialCountUser}` : ""}` : "Select a user and credential type"}</small></div><button className="button button--compact" type="button" onClick={() => requestCount("6")} disabled={submitting === "command"}>Set up count</button></article>
       </div>
       <div className="users-grid">
         <section className="panel user-directory-panel"><div className="panel-heading"><div><span className="eyebrow">User directory</span><h3>Profile users on this device</h3></div><Users size={17} className="panel-icon" /></div><div className="user-directory-note"><Info size={15} /><span>Showing users with a stored device profile or registry record. {eventOnlyUsers.length ? `${eventOnlyUsers.length} event-only ID${eventOnlyUsers.length === 1 ? " is" : "s are"} kept out of this profile list.` : "No event-only IDs are currently excluded."} COSEC PUSH provides a count command, not a documented user-list command.</span></div><div className="table-scroll user-table-scroll">{knownUsers.length ? <table className="data-table user-table"><thead><tr><th>User</th><th>Source</th><th>Events</th><th>Last seen</th><th /></tr></thead><tbody>{knownUsers.map((user) => <tr key={user.userId}><td><strong>{user.userId}</strong><small>{user.profile?.name || "No profile payload recorded"}</small></td><td><span className="user-source">{user.primarySource || "profile"}</span></td><td className="mono-cell">{user.eventCount}</td><td className="mono-cell">{formatKnownUserDate(user.lastSeenAt)}</td><td><button className="text-button user-row-action" type="button" onClick={() => selectKnownUser(user)}>Use user <ChevronRight size={13} /></button></td></tr>)}</tbody></table> : <EmptyState icon={Users} title="No profile users yet" detail="Queue a user profile or wait for a registry record from the device." />}</div></section>
