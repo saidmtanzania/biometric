@@ -155,7 +155,7 @@ function StatusPill({ status, children }) {
   return <span className={`status-pill status-pill--${status}`}>{children || statusLabel(status)}</span>;
 }
 
-function EventAction({ action }) {
+function EventAction({ action, label: labelOverride }) {
   const config = {
     in: { icon: LogIn, label: "Office in", tone: "positive" },
     out: { icon: LogOut, label: "Office out", tone: "warning" },
@@ -181,7 +181,7 @@ function EventAction({ action }) {
 
   return (
     <span className={`event-action event-action--${config.tone}`}>
-      <Icon size={13} /> {config.label}
+      <Icon size={13} /> {labelOverride || config.label}
     </span>
   );
 }
@@ -341,7 +341,11 @@ function formatBreaks(breaks) {
 
 function PunchRow({ event }) {
   const action = getAttendanceAction(event);
-  return <div className="punch-row"><EventAction action={action} /><div className="punch-row__main"><strong>User {event.userId || "--"}</strong><span>{formatDeviceTimestamp(event)}</span></div><span className="punch-seq">#{event.seqNo}</span></div>;
+  const userEvent = isUserAttendanceEvent(event);
+  const subject = userEvent ? (event.userId ? `User ${event.userId}` : "User ID unavailable") : event.eventDescription || "Device event";
+  const actionLabel = userEvent ? undefined : categoryLabels[event.eventCategory] || "Device event";
+
+  return <div className="punch-row"><EventAction action={action} label={actionLabel} /><div className="punch-row__main"><strong>{subject}</strong><span>{formatDeviceTimestamp(event)}</span></div><span className="punch-seq">#{event.seqNo}</span></div>;
 }
 
 function getLatestProcedureError(events) {
