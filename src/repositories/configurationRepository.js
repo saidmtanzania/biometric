@@ -124,7 +124,7 @@ async function completeConfiguration(deviceIdentity, configId, result) {
 
 async function getState(deviceIdentity) {
 	const device = await ensureDeviceRecord(deviceIdentity);
-	const [queued, inFlight, completed] = await Promise.all([
+	const [queued, inFlight, completed, lastCompleted] = await Promise.all([
 		query("SELECT COUNT(*)::integer AS count FROM device_configuration_jobs WHERE device_id = $1 AND state = 'queued'", [device.id]),
 		query(
 			`SELECT device_configuration_jobs.*, devices.device_type, devices.serial_no
@@ -134,6 +134,13 @@ async function getState(deviceIdentity) {
 			[device.id],
 		),
 		query("SELECT COUNT(*)::integer AS count FROM device_configuration_jobs WHERE device_id = $1 AND state IN ('succeeded', 'failed')", [device.id]),
+		query(
+			`SELECT device_configuration_jobs.*, devices.device_type, devices.serial_no
+			 FROM device_configuration_jobs JOIN devices ON devices.id = device_configuration_jobs.device_id
+			 WHERE device_configuration_jobs.device_id = $1 AND device_configuration_jobs.state IN ('succeeded', 'failed')
+			 ORDER BY completed_at DESC, device_configuration_jobs.id DESC LIMIT 1`,
+			[device.id],
+		),
 	]);
 
 	return {
@@ -142,6 +149,7 @@ async function getState(deviceIdentity) {
 		queued: queued.rows[0].count,
 		inFlight: mapConfiguration(inFlight.rows[0]) || null,
 		completed: completed.rows[0].count,
+		lastCompleted: mapConfiguration(lastCompleted.rows[0]) || null,
 	};
 }
 

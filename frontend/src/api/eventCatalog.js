@@ -21,6 +21,19 @@ export const enrollmentCredentialTypes = [
   { value: "4", label: "Palm", field: "palm-no", fieldLabel: "Palm count (palm-no)" },
 ];
 
+export const userCommandCatalog = [
+  { id: "1", label: "Enroll credential", risk: "high", description: "Enroll a finger, palm, read-only card, or smart card for a user." },
+  { id: "2", label: "Delete credential", risk: "high", description: "Remove one credential slot from a user." },
+  { id: "3", label: "Get credential", risk: "medium", description: "Ask the device for the selected user credential details." },
+  { id: "4", label: "Set credential", risk: "high", description: "Write a documented credential payload to a user." },
+  { id: "5", label: "Delete all credentials", risk: "critical", description: "Remove every credential stored on the device." },
+  { id: "6", label: "Get credential count", risk: "low", description: "Read the device credential count." },
+  { id: "7", label: "Delete user", risk: "high", description: "Remove a user profile from the device." },
+  { id: "8", label: "Get user photo", risk: "medium", description: "Read the photo payload associated with a user." },
+  { id: "9", label: "Set user photo", risk: "high", description: "Write a photo payload associated with a user." },
+  { id: "22", label: "Get user count", risk: "low", description: "Read the authoritative user count reported by the device." },
+];
+
 export const categoryLabels = {
   "user-allowed": "Allowed",
   "user-denied": "Denied",

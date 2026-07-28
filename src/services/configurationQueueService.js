@@ -100,13 +100,17 @@ async function getState(deviceIdentity) {
 	}
 
 	const deviceKey = getDeviceKey(deviceIdentity);
+	const deviceCompletedConfigurations = completedConfigurations.filter((item) => item.deviceType === deviceIdentity.deviceType && item.serialNo === deviceIdentity.serialNo);
+	const lastCompleted = [...deviceCompletedConfigurations]
+		.sort((left, right) => String(right.completedAt || "").localeCompare(String(left.completedAt || "")))[0] || null;
 
 	return {
 		deviceType: deviceIdentity.deviceType,
 		serialNo: deviceIdentity.serialNo,
 		queued: getQueue(deviceIdentity).length,
 		inFlight: inFlightConfigurations.get(deviceKey) || null,
-		completed: completedConfigurations.filter((item) => item.deviceType === deviceIdentity.deviceType && item.serialNo === deviceIdentity.serialNo).length,
+		completed: deviceCompletedConfigurations.length,
+		lastCompleted,
 	};
 }
 

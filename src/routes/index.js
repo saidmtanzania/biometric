@@ -31,6 +31,7 @@ const {
 const { getStoredAttendanceEvents, getStoredEventPage, getStoredEventsForExport, persistEvent, recordEvent, serializeEventsCsv, validateEvent } = require("../services/eventService");
 const { listConnectors, resolveConnector } = require("../connectors");
 const { getDevices, registerDevice } = require("../services/deviceRegistryService");
+const { getKnownUsers } = require("../services/userDirectoryService");
 const { publishRealtime } = require("../realtime/webSocketHub");
 
 const router = express.Router();
@@ -360,7 +361,19 @@ router.get("/admin/users/:deviceType/:serialNo", async (req, res) => {
 		return res.status(400).json({ error: "Invalid deviceType or serialNo." });
 	}
 
-	return res.json(await getConfigurationState(deviceIdentity));
+	const directory = await getKnownUsers(deviceIdentity);
+
+	return res.json({
+		...(await getConfigurationState(deviceIdentity)),
+		users: directory.users,
+		eventOnlyUsers: directory.eventOnlyUsers,
+		directory: {
+			enumerationSupported: false,
+			countCommandId: "22",
+			knownUserSources: ["device registry", "user profile operations"],
+			observedEventOnlyUsers: directory.eventOnlyUsers.length,
+		},
+	});
 });
 
 router.get("/admin/devices/:deviceType/:serialNo/capabilities", (req, res) => {

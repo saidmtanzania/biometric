@@ -120,6 +120,16 @@ async function getState(deviceIdentity) {
 	const lastEnrollment = [...deviceCompletedCommands]
 		.filter((command) => command.cmdId === "1")
 		.sort((left, right) => String(right.completedAt || "").localeCompare(String(left.completedAt || "")))[0] || null;
+	const userCommandIds = new Set(["1", "2", "3", "4", "5", "6", "7", "8", "9", "22"]);
+	const lastUserOperation = [...deviceCompletedCommands]
+		.filter((command) => userCommandIds.has(command.cmdId))
+		.sort((left, right) => String(right.completedAt || "").localeCompare(String(left.completedAt || "")))[0] || null;
+	const lastUserCount = [...deviceCompletedCommands]
+		.filter((command) => command.cmdId === "22")
+		.sort((left, right) => String(right.completedAt || "").localeCompare(String(left.completedAt || "")))[0] || null;
+	const lastCredentialCount = [...deviceCompletedCommands]
+		.filter((command) => command.cmdId === "6")
+		.sort((left, right) => String(right.completedAt || "").localeCompare(String(left.completedAt || "")))[0] || null;
 
 	return {
 		deviceType: deviceIdentity.deviceType,
@@ -129,6 +139,9 @@ async function getState(deviceIdentity) {
 		completed: completedCommands.filter((command) => command.deviceType === deviceIdentity.deviceType && command.serialNo === deviceIdentity.serialNo).length,
 		lastCompleted,
 		lastEnrollment,
+		lastUserOperation,
+		lastUserCount,
+		lastCredentialCount,
 	};
 }
 

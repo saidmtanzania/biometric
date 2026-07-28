@@ -2,6 +2,8 @@ const { enrollmentCredentialType } = require("../config");
 
 const allowedDeviceTypes = new Set(["0", "1", "2", "3", "5", "7"]);
 const credentialTypes = new Set(["1", "2", "3", "4"]);
+const userCommandIds = new Set(["1", "2", "3", "4", "5", "6", "7", "8", "9", "22"]);
+const userCommandsRequiringId = new Set(["1", "2", "3", "4", "7", "8", "9"]);
 const enrollmentFlagValues = new Set(["0", "1"]);
 const enrollmentStringFields = new Set(["name", "designation", "branch", "department", "contact", "medical-history"]);
 const smartCardFlags = new Set([
@@ -250,8 +252,35 @@ function validateUserConfiguration(params = {}) {
 }
 
 function validateCommandParams(cmdId, params = {}) {
-	if (String(cmdId) !== "1") {
+	const commandId = String(cmdId);
+
+	if (commandId !== "1" && !userCommandIds.has(commandId)) {
 		return { valid: true, errors: [], params };
+	}
+
+	if (commandId !== "1") {
+		const normalized = normalizeEnrollmentParams(params);
+		const errors = [];
+
+		if (userCommandsRequiringId.has(commandId) && !/^[A-Za-z0-9]{1,15}$/.test(String(normalized["user-id"] || ""))) {
+			errors.push("user-id is required and must be alphanumeric with a maximum of 15 characters.");
+		}
+
+		if (normalized["cred-type"] !== undefined && !credentialTypes.has(String(normalized["cred-type"]))) {
+			errors.push("cred-type must be 1, 2, 3, or 4 when provided.");
+		}
+
+		for (const field of ["finger-no", "palm-no"]) {
+			if (normalized[field] !== undefined && !/^(?:[1-9]|10)$/.test(String(normalized[field]))) {
+				errors.push(`${field} must be between 1 and 10.`);
+			}
+		}
+
+		if (normalized.card !== undefined && !/^[12]$/.test(String(normalized.card))) {
+			errors.push("card must be 1 or 2 when provided.");
+		}
+
+		return { valid: errors.length === 0, errors, params: normalized };
 	}
 
 	const normalized = normalizeEnrollmentParams(params);
