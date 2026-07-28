@@ -170,6 +170,7 @@ function EventAction({ action }) {
     "early-out-allowed": { icon: LogOut, label: "Early OUT allowed", tone: "warning" },
     "smart-identification": { icon: Fingerprint, label: "Smart identification", tone: "info" },
     "degrade-mode": { icon: ShieldAlert, label: "Degrade mode", tone: "warning" },
+    "direction-required": { icon: ShieldAlert, label: "Direction required", tone: "attention" },
     "not-applicable": { icon: Circle, label: "Not applicable", tone: "neutral" },
     unknown: { icon: Circle, label: "Unclassified", tone: "neutral" },
   }[action] || { icon: Circle, label: action, tone: "neutral" };
@@ -320,7 +321,7 @@ function Overview({ records, events, loading, onGoToEvents }) {
         </section>
       </div>
 
-      <div className="explainer-strip"><ShieldAlert size={17} /><div><strong>Direction is device-authored.</strong><span>If two punches both say entry, the dashboard keeps both entries and flags the session instead of guessing a logout.</span></div></div>
+      <div className="explainer-strip"><ShieldAlert size={17} /><div><strong>Attendance requires explicit direction.</strong><span>Events without an IN or OUT function stay in the event stream for audit, but do not change the attendance roster.</span></div></div>
     </div>
   );
 }
@@ -338,6 +339,17 @@ function formatBreaks(breaks) {
 function PunchRow({ event }) {
   const action = getAttendanceAction(event);
   return <div className="punch-row"><EventAction action={action} /><div className="punch-row__main"><strong>User {event.userId || "--"}</strong><span>{formatDeviceTimestamp(event)}</span></div><span className="punch-seq">#{event.seqNo}</span></div>;
+}
+
+function getLatestProcedureError(events) {
+  const latestEvent = [...events].sort((left, right) => eventTimestampValue(right) - eventTimestampValue(left))[0];
+  return latestEvent && getAttendanceAction(latestEvent) === "direction-required" ? latestEvent : null;
+}
+
+function AttendanceProcedureAlert({ event, onViewEvents }) {
+  const userId = event.userId || event.fields?.["field-1"] || "--";
+
+  return <div className="notice attendance-procedure-alert"><AlertTriangle size={17} /><span><strong>Attendance not recorded.</strong>User {userId} was allowed by the device without selecting IN or OUT. Select IN or OUT on the device, then authenticate again.</span><button type="button" onClick={onViewEvents}>View event <ArrowUpRight size={13} /></button></div>;
 }
 
 function LoadingRows({ rows = 4, compact = false }) {
@@ -466,7 +478,7 @@ function EventInspector({ event }) {
   if (!event) return <aside className="inspector inspector--empty"><Fingerprint size={26} /><strong>Select an event</strong><span>Choose a row to inspect its raw fields and decoded values.</span></aside>;
   const action = getAttendanceAction(event);
   const direction = getAttendanceDirection(event);
-  const specialFunctionLabel = !isUserAttendanceEvent(event) ? "Not applicable" : event.specialFunctionCode === "0" ? "None" : actionLabel(action);
+  const specialFunctionLabel = !isUserAttendanceEvent(event) ? "Not applicable" : event.specialFunctionCode === "0" ? "None; direction required" : actionLabel(action);
 
   return <aside className="inspector"><div className="inspector__header"><div><span className="eyebrow">Event detail</span><h3>{event.eventDescription}</h3></div><span className="event-id event-id--large">{event.eventId}</span></div><div className="inspector__time"><Clock3 size={15} /> {formatDeviceTimestamp(event)} <span>seq #{event.seqNo}</span></div><div className="detail-grid"><Detail label="User ID" value={event.userId || "Not supplied"} /><Detail label="Category" value={categoryLabels[event.eventCategory] || event.eventCategory} /><Detail label="Special function" value={`${specialFunctionLabel} (${event.specialFunctionCode ?? "--"})`} /><Detail label="Credential" value={event.credentialFlags?.length ? event.credentialFlags.join(" + ") : "Not applicable"} /><Detail label="Entry / exit" value={direction === "in" ? "Entry" : direction === "out" ? "Exit" : isUserAttendanceEvent(event) ? actionLabel(action) : "Not applicable"} /><Detail label="Server received" value={event.receivedAt ? new Date(event.receivedAt).toLocaleTimeString() : "--"} /></div><div className="raw-fields"><span className="eyebrow">Raw event fields</span>{["field-1", "field-2", "field-3", "field-4", "field-5"].map((field) => <div className="raw-field" key={field}><span>{field}</span><code>{event.fields?.[field] === "" ? "empty" : event.fields?.[field] ?? "not supplied"}</code></div>)}</div></aside>;
 }
@@ -865,6 +877,7 @@ export default function App() {
   }, [device, handleRealtimeMessage, sync]);
 
   const records = useMemo(() => deriveAttendance(payload.attendanceEvents), [payload.attendanceEvents]);
+  const latestProcedureError = useMemo(() => getLatestProcedureError(payload.events), [payload.events]);
 
   const applyDevice = () => {
     const serialNo = draftDevice.serialNo.trim();
@@ -886,6 +899,7 @@ export default function App() {
       <Navigation activeTab={activeTab} onTabChange={setActiveTab} systemStatus={payload.systemStatus} />
       <main className="main-content">
         {error && <div className="global-error"><WifiOff size={16} /><span>{error}</span><button type="button" onClick={() => sync(true)}><RefreshCw size={14} /> Retry</button></div>}
+        {latestProcedureError && <AttendanceProcedureAlert event={latestProcedureError} onViewEvents={() => setActiveTab("events")} />}
         {activeTab === "overview" && <Overview records={records} events={payload.events} loading={loading} onGoToEvents={() => setActiveTab("events")} />}
         {activeTab === "events" && <EventsView device={device} events={payload.events} eventPagination={payload.eventPagination} loading={loading || syncing} onPageChange={setEventPage} />}
         {activeTab === "users" && <UsersView device={device} capabilities={payload.capabilities} userState={payload.userState} commandState={payload.commandState} onCommandQueued={() => sync(true)} onConfigurationQueued={() => sync(true)} actionError={error} />}

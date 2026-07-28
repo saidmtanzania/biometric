@@ -64,21 +64,30 @@ const storedSpecialFunctionNames = Object.freeze({
 	"99": "degrade-mode",
 });
 
+const storedAttendanceSpecialFunctions = new Set([
+	"official-work-in",
+	"official-work-out",
+	"short-leave-in",
+	"short-leave-out",
+	"regular-in",
+	"regular-out",
+	"break-end",
+	"break-start",
+	"overtime-in",
+	"overtime-out",
+	"late-in-allowed",
+	"early-out-allowed",
+]);
+
 const storedUserEventIds = new Set(["101", "105", "151", "154", "157", "158", "162", "164", "172"]);
 
 function getStoredAttendanceType(row) {
-	if (!storedUserEventIds.has(String(row.event_id))) return row.attendance_type || undefined;
+	if (String(row.event_id) !== "101") return undefined;
 
 	const specialFunctionCode = row.special_function_code == null ? "" : String(row.special_function_code);
+	const specialFunction = storedSpecialFunctionNames[specialFunctionCode];
 
-	if (specialFunctionCode !== "0" && storedSpecialFunctionNames[specialFunctionCode]) {
-		return storedSpecialFunctionNames[specialFunctionCode];
-	}
-
-	if (String(row.entry_exit) === "0") return "office-in";
-	if (String(row.entry_exit) === "1") return "office-out";
-
-	return row.attendance_type || undefined;
+	return storedAttendanceSpecialFunctions.has(specialFunction) ? specialFunction : undefined;
 }
 
 function mapEvent(row) {
@@ -209,7 +218,10 @@ async function getEvents(deviceIdentity, attendanceOnly = false) {
 		 JOIN devices ON devices.id = access_events.device_id
 		 WHERE devices.device_type = $1
 		   AND devices.serial_no = $2
-		   AND ($3::boolean = FALSE OR access_events.attendance_type IS NOT NULL)
+			   AND ($3::boolean = FALSE OR (
+				   access_events.event_id = 101
+				   AND access_events.special_function_code IN ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12')
+			   ))
 		 ORDER BY access_events.device_timestamp DESC, access_events.id DESC
 		 LIMIT 5000`,
 		[deviceIdentity.deviceType, deviceIdentity.serialNo, attendanceOnly],

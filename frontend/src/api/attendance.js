@@ -53,8 +53,7 @@ export function getAttendanceAction(event) {
 
   if (specialAction) return specialAction;
 
-  if (String(event.entryExit) === "0") return "in";
-  if (String(event.entryExit) === "1") return "out";
+  if (!code || code === "0") return "direction-required";
 
   return "unknown";
 }
@@ -67,9 +66,6 @@ export function getAttendanceDirection(event) {
   if (inActions.has(action)) return "in";
   if (outActions.has(action)) return "out";
   if (action === "break-start" || action === "break-end") return action;
-
-  if (String(event.entryExit) === "0") return "in";
-  if (String(event.entryExit) === "1") return "out";
 
   return "unknown";
 }
@@ -121,6 +117,9 @@ export function deriveAttendance(events = []) {
     const date = formatDeviceTimestamp(event, { dateOnly: true });
     const action = getAttendanceAction(event);
     const direction = getAttendanceDirection(event);
+
+    if (direction === "unknown") continue;
+
     const recordKey = `${userId}:${date}`;
     const record = records.get(recordKey) || createRecord(userId, date);
     const timestamp = timestampValue(event);
@@ -194,6 +193,7 @@ export function actionLabel(action) {
     "early-out-allowed": "Early OUT allowed",
     "smart-identification": "Smart identification",
     "degrade-mode": "Degrade mode",
+    "direction-required": "Direction required",
     "not-applicable": "Not applicable",
     unknown: "Unclassified",
   }[action] || action;

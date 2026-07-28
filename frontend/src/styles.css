@@ -752,6 +752,7 @@ input::placeholder {
 .event-action--positive { color: var(--lime); }
 .event-action--warning { color: var(--amber); }
 .event-action--info { color: var(--cyan); }
+.event-action--attention { color: var(--red); }
 
 .explainer-strip {
   gap: 11px;
@@ -1859,6 +1860,11 @@ input::placeholder {
 .notice span,
 .global-error span {
   flex: 1;
+}
+
+.attendance-procedure-alert strong {
+  display: block;
+  margin-bottom: 3px;
 }
 
 .notice button,

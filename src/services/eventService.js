@@ -61,6 +61,21 @@ const specialFunctionNames = Object.freeze({
 	"99": "degrade-mode",
 });
 
+const attendanceSpecialFunctions = new Set([
+	"official-work-in",
+	"official-work-out",
+	"short-leave-in",
+	"short-leave-out",
+	"regular-in",
+	"regular-out",
+	"break-end",
+	"break-start",
+	"overtime-in",
+	"overtime-out",
+	"late-in-allowed",
+	"early-out-allowed",
+]);
+
 const credentialBitNames = Object.freeze({
 	1: "pin",
 	2: "card",
@@ -112,16 +127,9 @@ function classifyAttendance(eventId, params) {
 	}
 
 	const specialFunctionCode = getEventValue(params, "field-2");
-	const entryExit = getEventValue(params, "field-4");
+	const specialFunction = specialFunctionNames[specialFunctionCode];
 
-	if (specialFunctionCode && specialFunctionCode !== "0" && specialFunctionNames[specialFunctionCode]) {
-		return specialFunctionNames[specialFunctionCode];
-	}
-
-	if (entryExit === "0") return "office-in";
-	if (entryExit === "1") return "office-out";
-
-	return "user-allowed";
+	return attendanceSpecialFunctions.has(specialFunction) ? specialFunction : undefined;
 }
 
 function validateEvent(params) {
